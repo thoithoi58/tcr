@@ -11,6 +11,26 @@ use serde_json::value::RawValue;
 /// The body and query key naming the Kiro profile a call is for.
 const PROFILE_ARN: &str = "profileArn";
 
+/// The chat body's `conversationState.conversationId`, non-empty: the one identity a Kiro turn
+/// carries, so it keys affinity. Borrowed from the body, so an id with a JSON escape reads as
+/// absent (shortcut: kiro-cli ids are UUIDs, upgrade if one ever needs unescaping).
+pub(crate) fn kiro_conversation_id(
+    body: &crate::records::request_body::RequestBody,
+) -> Option<&str> {
+    #[derive(serde::Deserialize)]
+    struct Top<'a> {
+        #[serde(borrow, rename = "conversationState")]
+        state: Option<State<'a>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct State<'a> {
+        #[serde(borrow, rename = "conversationId")]
+        id: Option<&'a str>,
+    }
+    let top: Top = serde_json::from_slice(body.bytes()).ok()?;
+    top.state?.id.filter(|id| !id.is_empty())
+}
+
 /// The client's headers with its credential replaced by `token`
 /// ([`super::build_upstream_headers`]); the AWS protocol headers are kept.
 pub(crate) fn build_kiro_upstream_headers(req: &HeaderMap, token: &str) -> HeaderMap {

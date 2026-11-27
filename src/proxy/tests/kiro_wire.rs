@@ -217,3 +217,55 @@ async fn kiro_event_stream_is_relayed_as_it_arrives() {
     release.notify_one();
     assert_eq!(&body.next().await.unwrap().unwrap()[..], b"rest");
 }
+
+/// `stable_session_key` for a Kiro request carrying `body`, with no key or user id to fall to.
+fn kiro_key(body: &str) -> Option<(u64, SessionKind)> {
+    let parsed =
+        crate::records::request_body::RequestBody::parse(Bytes::from(body.to_string()), false);
+    stable_session_key(
+        &HeaderMap::new(),
+        &parsed,
+        ProxySecrets {
+            api_key: None,
+            request_key: None,
+        },
+        &Method::POST,
+        Provider::Kiro,
+        "/",
+        true,
+    )
+}
+
+fn chat_in(conversation: &str, message: &str) -> String {
+    format!(
+        r#"{{"conversationState":{{"conversationId":"{conversation}","currentMessage":{{"userInputMessage":{{"content":"{message}"}}}}}},"profileArn":"{CLIENT_ARN}"}}"#
+    )
+}
+
+#[test]
+fn kiro_turns_of_one_conversation_share_a_key() {
+    let first = kiro_key(&chat_in("conv-1", "hello")).expect("a conversation id keys");
+    let later = kiro_key(&chat_in("conv-1", "and then?")).unwrap();
+    assert_eq!(first, later);
+    assert!(matches!(first.1, SessionKind::Stable));
+}
+
+#[test]
+fn kiro_conversations_get_distinct_keys() {
+    assert_ne!(
+        kiro_key(&chat_in("conv-1", "hi")).unwrap().0,
+        kiro_key(&chat_in("conv-2", "hi")).unwrap().0
+    );
+}
+
+#[test]
+fn kiro_control_call_without_conversation_falls_through() {
+    for body in [
+        r#"{"profileArn":"x"}"#,
+        r#"{"conversationState":{}}"#,
+        r#"{"conversationState":{"conversationId":""}}"#,
+        "not json",
+    ] {
+        assert_eq!(kiro_key(body), None, "{body}");
+    }
+}

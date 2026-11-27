@@ -868,8 +868,12 @@ fn stable_session_key(
                 return Some((stable_hash("sid:", sid), SessionKind::Stable));
             }
         }
-        // Kiro: tier 0 (`conversationState.conversationId`) is wired in Task 5.
-        Provider::Kiro => {}
+        // Tier 0 (Kiro): the chat body's conversation id; a control call has none and falls through.
+        Provider::Kiro => {
+            if let Some(id) = kiro::kiro_conversation_id(body) {
+                return Some((stable_hash("kcid:", id), SessionKind::Stable));
+            }
+        }
         Provider::Anthropic => {}
     }
 
@@ -4077,8 +4081,7 @@ async fn handle_request(
     // the header is the one place a Codex turn says which session it belongs to.
     let wire_session_id = match provider {
         Provider::Codex => codex_session_id(&req_headers).map(str::to_string),
-        // Kiro: its conversation id is wired in Task 5.
-        Provider::Kiro => None,
+        Provider::Kiro => kiro::kiro_conversation_id(&request).map(str::to_string),
         Provider::Anthropic => wire_session_id,
     };
     // Whether THIS request targets a Fable model — the same classification
