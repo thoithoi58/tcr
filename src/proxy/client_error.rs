@@ -118,7 +118,21 @@ impl ClientError {
             (Provider::Anthropic, false) => {
                 quiet_error_response(self.status, kind, &self.message, self.retry_after)
             }
-            (Provider::Codex | Provider::Kiro, warn) => {
+            (Provider::Codex, warn) => {
+                if warn {
+                    warn_refusal(self.status, kind, &self.message);
+                }
+                codex_error_response(
+                    self.status,
+                    serde_json::json!({
+                        "error": { "type": kind, "message": self.message },
+                    })
+                    .to_string(),
+                    self.retry_after,
+                )
+            }
+            // Kiro: the same plain JSON envelope until Task 4 gives Kiro its own error shape.
+            (Provider::Kiro, warn) => {
                 if warn {
                     warn_refusal(self.status, kind, &self.message);
                 }

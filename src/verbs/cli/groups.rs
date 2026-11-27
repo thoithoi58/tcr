@@ -91,9 +91,14 @@ pub(super) fn control_account_group_notice(
 pub(super) fn codex_group_add_notice(target: &Account, group: &str) -> Option<String> {
     match target.provider {
         Provider::Anthropic => None,
-        Provider::Codex | Provider::Kiro => Some(
-            crate::verbs::provider_guard::codex_group_add_warning(&target.name, group),
-        ),
+        Provider::Codex => Some(crate::verbs::provider_guard::codex_group_add_warning(
+            &target.name,
+            group,
+        )),
+        Provider::Kiro => Some(crate::verbs::provider_guard::kiro_group_add_warning(
+            &target.name,
+            group,
+        )),
     }
 }
 

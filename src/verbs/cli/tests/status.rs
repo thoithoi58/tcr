@@ -134,7 +134,12 @@ async fn status_check_counts_an_enabled_codex_rows_failed_probe() {
                         codex: None,
                         claude_resets: None,
                     }),
-                    Provider::Codex | Provider::Kiro => Err(crate::records::probe::ProbeError {
+                    Provider::Codex => Err(crate::records::probe::ProbeError {
+                        status: Some(401),
+                        message: "HTTP 401: token rejected".to_string(),
+                        retry_after_secs: None,
+                    }),
+                    Provider::Kiro => Err(crate::records::probe::ProbeError {
                         status: Some(401),
                         message: "HTTP 401: token rejected".to_string(),
                         retry_after_secs: None,

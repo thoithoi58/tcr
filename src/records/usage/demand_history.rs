@@ -18,7 +18,9 @@ pub(crate) fn family(provider: Provider, model: Option<&str>) -> Option<String> 
     let model = model.filter(|model| !model.is_empty())?;
     match provider {
         Provider::Anthropic => crate::base::model::family(model).map(str::to_owned),
-        Provider::Codex | Provider::Kiro => Some(model.to_owned()),
+        Provider::Codex => Some(model.to_owned()),
+        // The raw id, keyed inside Kiro's own history slot (`slot`).
+        Provider::Kiro => Some(model.to_owned()),
     }
 }
 

@@ -744,3 +744,52 @@ async fn set_enabled_refuses_an_ambiguous_query_without_writing() {
 }
 
 // --- post_add_account ---------------------------------------------------
+
+/// A Kiro row moved to an end of its rotation is told which rotation, and it is Kiro's.
+#[test]
+fn priority_message_names_the_kiro_rotation_for_a_kiro_row() {
+    assert_eq!(
+        priority_message(
+            "alice@example.com/kiro",
+            -3,
+            Provider::Kiro,
+            PriorityArg::First
+        ),
+        "Set priority of 'alice@example.com/kiro' to -3, the front of the Kiro rotation."
+    );
+}
+
+/// `tcr control` refuses a Kiro row offline as boot ignores one, in Kiro's words.
+#[test]
+fn write_control_account_refuses_a_kiro_account_and_writes_nothing() {
+    let path = write_config(
+        "control-kiro",
+        &serde_json::json!({
+            "accounts": [
+                { "name": "alice@example.com", "type": "oauth", "accessToken": "at-a",
+                  "expiresAt": 1_893_456_000_000_i64, "priority": 0 },
+                { "name": "alice@example.com/kiro", "provider": "kiro", "type": "oauth",
+                  "accessToken": "kiro-access-1", "refreshToken": "kiro-refresh-1",
+                  "expiresAt": 1_893_456_000_000_i64, "priority": 0 }
+            ]
+        })
+        .to_string(),
+    );
+    let before = fs::read_to_string(&path).unwrap();
+    let message = format!(
+        "{:#}",
+        write_control_account(&path, Some("alice@example.com/kiro"))
+            .expect_err("a Kiro account cannot be the control account")
+    );
+    assert!(
+        message.contains("'alice@example.com/kiro' is a Kiro account")
+            && !message.contains("Codex"),
+        "{message}"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        before,
+        "nothing was written"
+    );
+    fs::remove_file(&path).ok();
+}

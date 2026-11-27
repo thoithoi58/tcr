@@ -161,12 +161,22 @@ pub(super) fn priority_message(
     let plain = || format!("Set priority of '{name}' to {value}.");
     match provider {
         Provider::Anthropic => plain(),
-        Provider::Codex | Provider::Kiro => match arg {
+        Provider::Codex => match arg {
             PriorityArg::First => {
                 crate::verbs::provider_guard::codex_priority_line(name, value, true)
             }
             PriorityArg::Last => {
                 crate::verbs::provider_guard::codex_priority_line(name, value, false)
+            }
+            PriorityArg::N(_) => plain(),
+        },
+        // `priority_value` moves a Kiro row within the Kiro rows, so the line says so.
+        Provider::Kiro => match arg {
+            PriorityArg::First => {
+                format!("Set priority of '{name}' to {value}, the front of the Kiro rotation.")
+            }
+            PriorityArg::Last => {
+                format!("Set priority of '{name}' to {value}, the back of the Kiro rotation.")
             }
             PriorityArg::N(_) => plain(),
         },
@@ -356,9 +366,15 @@ pub(super) fn write_control_account(
     if let Some(account) = &target {
         match account.provider {
             Provider::Anthropic => {}
-            Provider::Codex | Provider::Kiro => bail!(
+            Provider::Codex => bail!(
                 "{} Nothing was changed.",
                 crate::manager::codex_control_refusal(&account.name)
+            ),
+            // Boot ignores a Kiro `controlAccount` too (`Manager` construction).
+            Provider::Kiro => bail!(
+                "'{}' is a Kiro account, and Kiro has no control-account semantics yet, so it \
+                 cannot be the control account. Nothing was changed.",
+                account.name
             ),
         }
     }

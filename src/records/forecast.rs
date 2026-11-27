@@ -54,9 +54,11 @@ pub(crate) fn carries_ticks(provider: Provider, headers: &reqwest::header::Heade
         Provider::Anthropic => ANTHROPIC_TICK_HEADERS
             .iter()
             .any(|(utilization, _)| headers.contains_key(*utilization)),
-        Provider::Codex | Provider::Kiro => CODEX_TICK_HEADERS
+        Provider::Codex => CODEX_TICK_HEADERS
             .iter()
             .any(|(utilization, _)| headers.contains_key(*utilization)),
+        // Kiro: no tick headers known yet, so no Kiro fit trains; its quota lands in Task 7.
+        Provider::Kiro => false,
     }
 }
 
@@ -116,7 +118,9 @@ pub(crate) fn header_ticks(
                 )
             }))
         }
-        Provider::Codex | Provider::Kiro => {
+        // Kiro: unreachable through `carries_ticks` today; its readings land in Task 7.
+        Provider::Kiro => None,
+        Provider::Codex => {
             // The parser owns primary/secondary length mapping and same-window merging.
             // All supplied slots need explicit resets before that merged reading is exact.
             let mut supplied = 0;
@@ -517,24 +521,24 @@ mod response_header_tests {
                     ]
                 })
                 .collect(),
-            Provider::Codex | Provider::Kiro => {
-                [("primary", 10080, 604_800), ("secondary", 300, 18_000)]
-                    .into_iter()
-                    .flat_map(|(slot, minutes, seconds)| {
-                        [
-                            (format!("x-codex-{slot}-used-percent"), percent.to_string()),
-                            (
-                                format!("x-codex-{slot}-window-minutes"),
-                                minutes.to_string(),
-                            ),
-                            (
-                                format!("x-codex-{slot}-reset-at"),
-                                (start + seconds).to_string(),
-                            ),
-                        ]
-                    })
-                    .collect()
-            }
+            // Kiro has no tick headers yet (Task 7).
+            Provider::Kiro => vec![],
+            Provider::Codex => [("primary", 10080, 604_800), ("secondary", 300, 18_000)]
+                .into_iter()
+                .flat_map(|(slot, minutes, seconds)| {
+                    [
+                        (format!("x-codex-{slot}-used-percent"), percent.to_string()),
+                        (
+                            format!("x-codex-{slot}-window-minutes"),
+                            minutes.to_string(),
+                        ),
+                        (
+                            format!("x-codex-{slot}-reset-at"),
+                            (start + seconds).to_string(),
+                        ),
+                    ]
+                })
+                .collect(),
         };
         for (name, value) in fields {
             headers.insert(
@@ -1401,6 +1405,35 @@ mod reviewer_lower_watermark {
         assert!(
             !readiness(-2000),
             "a record stamped at the lower reading cannot enter its interval"
+        );
+    }
+}
+
+#[cfg(test)]
+mod kiro_tick_tests {
+    use super::*;
+
+    /// Codex's tick headers on a response, as a Kiro response could only carry by accident.
+    fn codex_headers() -> reqwest::header::HeaderMap {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-codex-primary-used-percent", "40".parse().unwrap());
+        headers.insert("x-codex-primary-reset-at", "1767225600".parse().unwrap());
+        headers
+    }
+
+    /// Kiro has no tick headers yet (Task 7), so Codex's names never train a Kiro fit.
+    #[test]
+    fn kiro_never_reads_codex_tick_headers() {
+        let headers = codex_headers();
+        assert!(carries_ticks(Provider::Codex, &headers), "control");
+        assert!(!carries_ticks(Provider::Kiro, &headers));
+        assert!(
+            header_ticks(
+                Provider::Kiro,
+                &headers,
+                &crate::records::quota::Quota::default()
+            )
+            .is_none()
         );
     }
 }
