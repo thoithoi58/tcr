@@ -241,6 +241,8 @@ pub const LOGIN_FROM_CODEX_COMMAND: &str = "tcr login --from-codex";
 pub const LOGIN_FROM_CLAUDE_CODE_COMMAND: &str = "tcr login --from-claude-code";
 /// See [`LOGIN_COMMAND`].
 pub const LOGIN_CODEX_COMMAND: &str = "tcr login --codex";
+/// See [`LOGIN_COMMAND`].
+pub const LOGIN_FROM_KIRO_COMMAND: &str = "tcr login --from-kiro";
 /// See [`LOGIN_COMMAND`]: `tcr import --yes`, which writes every login `tcr import` lists as new.
 pub const IMPORT_COMMAND: &str = "tcr import --yes";
 

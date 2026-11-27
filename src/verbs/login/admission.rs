@@ -191,6 +191,8 @@ pub(crate) enum LoginCommand {
     FromCodex,
     /// `tcr login --codex`
     Codex,
+    /// `tcr login --from-kiro`
+    FromKiro,
     /// `tcr import --yes`
     Import,
 }
@@ -202,6 +204,7 @@ impl LoginCommand {
             Self::FromClaudeCode => LOGIN_FROM_CLAUDE_CODE_COMMAND,
             Self::FromCodex => LOGIN_FROM_CODEX_COMMAND,
             Self::Codex => LOGIN_CODEX_COMMAND,
+            Self::FromKiro => LOGIN_FROM_KIRO_COMMAND,
             Self::Import => IMPORT_COMMAND,
         }
     }
@@ -229,6 +232,28 @@ impl Admitted {
             bail!(
                 "{}",
                 codex_live_route_refusal(self.port, self.pid, command.as_str())
+            );
+        }
+        Ok(())
+    }
+
+    /// [`Self::require_codex`] for a Kiro login: a live server that did not advertise `kiro`
+    /// would store the row as a Claude account and send its token to Anthropic.
+    pub(super) fn require_kiro(&self, command: LoginCommand) -> anyhow::Result<()> {
+        if self.route == WriteRoute::Live
+            && !self
+                .providers
+                .contains(&crate::base::provider::Provider::Kiro)
+        {
+            let pid = self
+                .pid
+                .map_or_else(|| "pid unknown".to_string(), |pid| format!("pid {pid}"));
+            bail!(
+                "the proxy on :{} ({pid}) predates Kiro accounts and would store this login as a \
+                 Claude account — nothing was written. Restart the proxy on this build, then \
+                 re-run `{}`.",
+                self.port,
+                command.as_str()
             );
         }
         Ok(())

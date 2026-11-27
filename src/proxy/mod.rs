@@ -2995,6 +2995,19 @@ struct AddAccountRequest {
     /// `add_account_request_carries_the_codex_home` pins it.
     #[serde(default)]
     codex_home: Option<String>,
+    /// A Kiro login's profile and OIDC client ([`config::Account::kiro_profile_arn`] and
+    /// siblings), carried for the same reason as `codex_home`: without them a live
+    /// `tcr login --from-kiro` writes a row that can never refresh.
+    #[serde(default)]
+    kiro_profile_arn: Option<String>,
+    #[serde(default)]
+    kiro_region: Option<String>,
+    #[serde(default)]
+    kiro_client_id: Option<String>,
+    #[serde(default)]
+    kiro_client_secret: Option<String>,
+    #[serde(default)]
+    kiro_client_secret_expires_at: Option<i64>,
 }
 
 /// The 200 body of [`ADD_ACCOUNT_PATH`]. Deserializable too — unit 3's CLI
@@ -3190,6 +3203,11 @@ async fn add_account_handler(State(manager): State<Arc<Manager>>, req: Request) 
         egress: config::Egress::Local,
         egress_strict: false,
         codex_home: parsed.codex_home,
+        kiro_profile_arn: parsed.kiro_profile_arn,
+        kiro_region: parsed.kiro_region,
+        kiro_client_id: parsed.kiro_client_id,
+        kiro_client_secret: parsed.kiro_client_secret,
+        kiro_client_secret_expires_at: parsed.kiro_client_secret_expires_at,
         extra: serde_json::Map::new(),
     };
     // Captured before the move below: on an ambiguous match this is the ONLY

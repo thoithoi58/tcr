@@ -748,6 +748,16 @@ struct LoginArgs {
     /// with `mkdir -p <DIR>` and `CODEX_HOME=<DIR> codex login`).
     #[arg(long, requires = "from_codex", value_name = "DIR")]
     codex_home: Option<PathBuf>,
+    /// Import the login `kiro-cli` holds as a Kiro account — no value here. Read from kiro-cli's
+    /// database with `sqlite3` (`~/Library/Application Support/kiro-cli/data.sqlite3` on macOS,
+    /// `~/.local/share/kiro-cli/data.sqlite3` elsewhere); `TCR_KIRO_AUTH` names a JSON file to
+    /// read instead. Named `kiro-<end of the profile id>` unless `--name`; a re-import of the
+    /// same profile updates its row.
+    #[arg(long, conflicts_with_all = ["token", "from_claude_code", "from_codex", "codex"])]
+    from_kiro: bool,
+    /// Read the kiro-cli database at `<FILE>` instead of the default place.
+    #[arg(long, requires = "from_kiro", value_name = "FILE")]
+    kiro_db: Option<PathBuf>,
     /// Drive the login from another program instead of a terminal: stdin is
     /// never read, and progress goes to stdout as one JSON object per line —
     /// `{"event":"browser","url":…}`, `{"event":"waiting"}`,
@@ -1437,6 +1447,19 @@ async fn run_login(args: LoginArgs) -> anyhow::Result<()> {
         )
         .await
         .context("importing the Codex login failed");
+        return finish_login(result, args.non_interactive);
+    }
+    if args.from_kiro {
+        let result = login::login_from_kiro(
+            &config_path,
+            args.force,
+            args.name.as_deref(),
+            args.account.as_deref(),
+            args.kiro_db.as_deref(),
+            ui,
+        )
+        .await
+        .context("importing the Kiro login failed");
         return finish_login(result, args.non_interactive);
     }
     if args.codex {

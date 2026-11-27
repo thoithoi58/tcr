@@ -58,6 +58,8 @@ mod headless_log_file;
 mod headless_sigterm;
 #[path = "../cli/import.rs"]
 mod import;
+#[path = "../kiro/kiro_import.rs"]
+mod kiro_import;
 #[path = "../cli/legacy_config_shapes.rs"]
 mod legacy_config_shapes;
 #[path = "../peer/pairing/peer_abuse.rs"]

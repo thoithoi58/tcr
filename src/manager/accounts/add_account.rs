@@ -454,6 +454,13 @@ impl Manager {
                             // from a delete has no file entry left, so the write appends this
                             // whole `target`, and the folder reaches the file only through it.
                             codex_home: row.codex_home.clone(),
+                            // The submission's: the runtime row holds no Kiro client, and the
+                            // durable write takes these from here (`merge_account`'s Kiro arm).
+                            kiro_profile_arn: account.kiro_profile_arn.clone(),
+                            kiro_region: account.kiro_region.clone(),
+                            kiro_client_id: account.kiro_client_id.clone(),
+                            kiro_client_secret: account.kiro_client_secret.clone(),
+                            kiro_client_secret_expires_at: account.kiro_client_secret_expires_at,
                             extra: serde_json::Map::new(),
                         };
                         Resolution::Updated {

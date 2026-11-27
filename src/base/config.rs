@@ -420,6 +420,21 @@ pub struct Account {
     /// the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_home: Option<String>,
+    /// A Kiro row's `CodeWhisperer` profile ARN (`tcr login --from-kiro`); its 4th `:` field is the
+    /// region the Kiro hosts are in. Also the row's `accountUuid`, its identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_profile_arn: Option<String>,
+    /// A Kiro row's login (OIDC) region, which token refresh goes to; not the profile's region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_region: Option<String>,
+    /// A Kiro row's OIDC client registration, which token refresh presents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_client_secret: Option<String>,
+    /// Epoch milliseconds at which [`Self::kiro_client_secret`] expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_client_secret_expires_at: Option<i64>,
     /// Any per-account keys we do not model (e.g. `models`, `upstream`, `sx`).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -460,6 +475,11 @@ impl Account {
             egress: Egress::Local,
             egress_strict: false,
             codex_home: None,
+            kiro_profile_arn: None,
+            kiro_region: None,
+            kiro_client_id: None,
+            kiro_client_secret: None,
+            kiro_client_secret_expires_at: None,
             extra: Map::new(),
         }
     }

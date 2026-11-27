@@ -28,7 +28,8 @@ pub(super) fn refuse_a_non_claude_row(account: &Account) -> anyhow::Result<()> {
         }
         .into()),
         crate::base::provider::Provider::Kiro => anyhow::bail!(
-            "'{}' is a Kiro account; `tcr login` signs in Claude accounts only. Nothing was written.",
+            "'{}' is a Kiro account; `tcr login` signs in Claude accounts only. Re-import it with \
+             `tcr login --from-kiro`. Nothing was written.",
             account.name
         ),
     }

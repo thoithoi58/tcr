@@ -141,6 +141,31 @@ async fn add_account_request_carries_the_codex_home() {
     std::fs::remove_file(&path).ok();
 }
 
+/// A live `tcr login --from-kiro` posts the profile and OIDC client; the route must carry them
+/// to disk on an add and on a re-add (`add_or_update_account`'s update target), or the row
+/// can never refresh.
+#[tokio::test]
+async fn add_account_request_carries_the_kiro_client() {
+    let (manager, path) = control_manager("kiro-client", None);
+    for secret in ["kiro-secret-1", "kiro-secret-2"] {
+        let (status, _, body) = add_request(
+            Arc::clone(&manager),
+            Some(loopback_peer()),
+            None,
+            &format!(
+                r#"{{"name":"kiro-ROFILE","provider":"kiro","accountUuid":"arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE","accessToken":"kiro-access-1","refreshToken":"kiro-refresh-1","expiresAt":9999999999999,"kiroProfileArn":"arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE","kiroRegion":"eu-west-1","kiroClientId":"kiro-client-1","kiroClientSecret":"{secret}","kiroClientSecretExpiresAt":9999999999999}}"#
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let on_disk = account_in_file(&path, 2).expect("the appended entry");
+        assert_eq!(on_disk["kiroClientSecret"], secret);
+        assert_eq!(on_disk["kiroRegion"], "eu-west-1");
+        assert_eq!(on_disk["kiroClientId"], "kiro-client-1");
+    }
+    std::fs::remove_file(&path).ok();
+}
+
 /// An `apikey` account is refused here with a stamped 400, by the same rule
 /// `config::load` quarantines a file row by: tcr does not serve API-key
 /// accounts. Neither the live rotation nor the file changes.
@@ -759,6 +784,11 @@ async fn probe_add_capabilitys_blank_body_is_a_stamped_400_and_mutates_nothing()
         egress: config::Egress::Local,
         egress_strict: false,
         codex_home: None,
+        kiro_profile_arn: None,
+        kiro_region: None,
+        kiro_client_id: None,
+        kiro_client_secret: None,
+        kiro_client_secret_expires_at: None,
         extra: serde_json::Map::new(),
     };
     let resp = client
