@@ -188,6 +188,7 @@ impl Manager {
             crate::records::stats::CurrentByProvider {
                 anthropic: serving.anthropic.and_then(listed_position),
                 codex: serving.codex.and_then(listed_position),
+                kiro: serving.kiro.and_then(listed_position),
             }
         };
         let account_snaps = accounts
@@ -249,8 +250,9 @@ impl Manager {
                 // therefore never carries the key.
                 let seven_day_span = match a.provider {
                     crate::base::provider::Provider::Anthropic => None,
-                    crate::base::provider::Provider::Codex
-                    | crate::base::provider::Provider::Kiro => a
+                    // Kiro: its weekly window is wired in a later task.
+                    crate::base::provider::Provider::Kiro => None,
+                    crate::base::provider::Provider::Codex => a
                         .quota
                         .live_reset(crate::records::quota::QuotaBucket::SevenDay, now)
                         .map(|reset| {
@@ -436,14 +438,14 @@ fn codex_snapshot_facts(a: &AccountRuntime) -> crate::records::stats::CodexFacts
     let quota_facts = a.quota.wire_facts(a.provider);
     match a.provider {
         crate::base::provider::Provider::Anthropic => quota_facts,
-        crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
-            crate::records::stats::CodexFacts {
-                login_error: a.login_error.clone(),
-                codex_home: a.codex_home.clone(),
-                token_sync_pending: a.pending_codex_writeback.is_some(),
-                ..quota_facts
-            }
-        }
+        // The login error, codex folder and token write-back are Codex's.
+        crate::base::provider::Provider::Kiro => quota_facts,
+        crate::base::provider::Provider::Codex => crate::records::stats::CodexFacts {
+            login_error: a.login_error.clone(),
+            codex_home: a.codex_home.clone(),
+            token_sync_pending: a.pending_codex_writeback.is_some(),
+            ..quota_facts
+        },
     }
 }
 

@@ -56,13 +56,13 @@ fn a_client_credential_path_never_opens_a_relay() {
         "/v1/sessions",
     ] {
         assert!(
-            !serve::serve_is_allowed_for_path(path),
+            !serve::serve_is_allowed_for_path(Provider::of_path(path), path),
             "{path} is a client-credential path and must never be relayed"
         );
     }
 
     assert!(
-        serve::serve_is_allowed_for_path("/v1/messages"),
+        serve::serve_is_allowed_for_path(Provider::Anthropic, "/v1/messages"),
         "an ordinary inference request is exactly what a lease is for"
     );
 }
@@ -87,7 +87,7 @@ fn a_client_credential_path_never_opens_a_relay() {
 fn oauth_token_exchange_never_relays() {
     for spelling in ["/v1/oauth/token", "/v1/oauth/token/"] {
         assert!(
-            !serve::serve_is_allowed_for_path(spelling),
+            !serve::serve_is_allowed_for_path(Provider::of_path(spelling), spelling),
             "{spelling} is a client's own credential exchange and must never be relayed"
         );
     }
@@ -529,7 +529,7 @@ fn a_path_the_url_parser_would_reroute_never_opens_a_relay() {
             "{path} must not be routable: the parser reads it as something else"
         );
         assert!(
-            !serve::serve_is_allowed_for_path(path),
+            !serve::serve_is_allowed_for_path(Provider::of_path(path), path),
             "{path} must never open a relay"
         );
         let ask = ask_for(path);
@@ -548,7 +548,7 @@ fn a_path_the_url_parser_would_reroute_never_opens_a_relay() {
         );
     }
     assert!(
-        serve::serve_is_allowed_for_path("/v1/messages"),
+        serve::serve_is_allowed_for_path(Provider::Anthropic, "/v1/messages"),
         "and the ordinary path still opens a relay"
     );
 }
@@ -577,7 +577,7 @@ fn an_escaped_path_separator_never_opens_a_relay() {
              it before routing reads a dot segment"
         );
         assert!(
-            !serve::serve_is_allowed_for_path(path),
+            !serve::serve_is_allowed_for_path(Provider::of_path(path), path),
             "{path} must never open a relay"
         );
         let ask = ask_for(path);
@@ -841,7 +841,7 @@ fn a_local_control_path_is_never_relayed() {
         "/_tcr/accounts/add",
     ] {
         assert!(
-            !serve::serve_is_allowed_for_path(path),
+            !serve::serve_is_allowed_for_path(Provider::of_path(path), path),
             "{path} is this proxy's own control surface and must never be relayed"
         );
     }
@@ -850,8 +850,14 @@ fn a_local_control_path_is_never_relayed() {
     // upstream rather than answering it locally (`src/proxy/mod.rs`,
     // `path_is_under`). Refusing it here would make the two lists disagree
     // about what "local" means, which is the drift this file exists to avoid.
-    assert!(serve::serve_is_allowed_for_path("/v1/messages"));
-    assert!(serve::serve_is_allowed_for_path("/_tcrother"));
+    assert!(serve::serve_is_allowed_for_path(
+        Provider::Anthropic,
+        "/v1/messages"
+    ));
+    assert!(serve::serve_is_allowed_for_path(
+        Provider::of_path("/_tcrother"),
+        "/_tcrother"
+    ));
 }
 
 /// **A built SERVE frame carries no credential of any shape** (hole A).

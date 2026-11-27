@@ -27,7 +27,17 @@ fn group_preference_prefers_then_refuses_when_exhausted() {
     // UNGROUPED account (index 1) — proves the group assertion below is
     // actually exercising the preference, not just priority order.
     assert_eq!(
-        manager.select_with_group(&HashSet::new(), now, None, None, "/v1/messages", None, None),
+        manager.select_with_group(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages",
+            None,
+            None,
+            None
+        ),
         Some(1),
         "no group requested: ordinary priority order picks the ungrouped account"
     );
@@ -40,9 +50,11 @@ fn group_preference_prefers_then_refuses_when_exhausted() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         Some(0),
         "a group with capacity must be preferred over a better-priority ungrouped account"
@@ -59,7 +71,17 @@ fn group_preference_prefers_then_refuses_when_exhausted() {
     // nothing at all could be picked — proving the assertion about
     // strictness rather than about an empty pool.
     assert_eq!(
-        manager.select_with_group(&HashSet::new(), now, None, None, "/v1/messages", None, None),
+        manager.select_with_group(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages",
+            None,
+            None,
+            None
+        ),
         Some(1),
         "control: the ungrouped pool is servable, so a None below is strictness, not exhaustion"
     );
@@ -72,9 +94,11 @@ fn group_preference_prefers_then_refuses_when_exhausted() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         None,
         "group exhausted, no spillToPool set: must refuse, not spill into the pool"
@@ -113,9 +137,11 @@ fn group_preference_falls_back_to_the_pool_when_spill_to_pool_is_set() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         Some(0),
         "spillToPool does not change the prefer half of the feature"
@@ -132,9 +158,11 @@ fn group_preference_falls_back_to_the_pool_when_spill_to_pool_is_set() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         Some(1),
         "spillToPool restores the pre-2026-09-13 rule: group exhausted, fall back to the pool"
@@ -212,9 +240,11 @@ fn reserved_group_still_selectable_by_its_own_group_ask() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         Some(0),
         "--group codereview still selects its own reserved account"
@@ -258,7 +288,17 @@ fn a_reserved_group_never_falls_back_to_the_pool() {
     // at all could be picked — proving the assertion about strictness rather
     // than about an empty pool.
     assert_eq!(
-        manager.select_with_group(&HashSet::new(), now, None, None, "/v1/messages", None, None),
+        manager.select_with_group(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages",
+            None,
+            None,
+            None
+        ),
         Some(1),
         "control: the ungrouped pool is servable, so a None below is strictness, not exhaustion"
     );
@@ -269,9 +309,11 @@ fn a_reserved_group_never_falls_back_to_the_pool() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         None,
         "a reserved group must never spill into the pool — refuse and let the \
@@ -311,7 +353,17 @@ fn a_reserved_group_ignores_spill_to_pool() {
     }
 
     assert_eq!(
-        manager.select_with_group(&HashSet::new(), now, None, None, "/v1/messages", None, None),
+        manager.select_with_group(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages",
+            None,
+            None,
+            None
+        ),
         Some(1),
         "control: the ungrouped pool is servable"
     );
@@ -322,9 +374,11 @@ fn a_reserved_group_ignores_spill_to_pool() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         None,
         "reserved + spillToPool: still refuses — spillToPool cannot reopen a reserved group"
@@ -394,9 +448,11 @@ fn reserved_plus_plain_group_reachable_by_either_ask_not_unrequested() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         Some(0),
         "reachable via its reserved group"
@@ -407,9 +463,11 @@ fn reserved_plus_plain_group_reachable_by_either_ask_not_unrequested() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("dev"),
+            None,
+            Some("dev")
         ),
         Some(0),
         "reachable via its plain group too"
@@ -473,9 +531,11 @@ fn parked_group_member_is_never_selected() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         None,
         "a --group ask for a parked group must not select the parked member, and \
@@ -497,9 +557,11 @@ fn parked_group_member_is_never_selected() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("codereview"),
+            None,
+            Some("codereview")
         ),
         None,
         "with every member parked the ask must refuse, not serve from somewhere else"
@@ -643,7 +705,17 @@ fn control_only_group_serves_inference_only_once_opted_in() {
     );
     let now = OffsetDateTime::now_utc();
     assert_eq!(
-        blocked.select_with_group(&HashSet::new(), now, None, None, "/v1/messages", None, None),
+        blocked.select_with_group(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages",
+            None,
+            None,
+            None
+        ),
         Some(1),
         "control: with no group requested, the pool is servable"
     );
@@ -653,9 +725,11 @@ fn control_only_group_serves_inference_only_once_opted_in() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("research"),
+            None,
+            Some("research")
         ),
         None,
         "not opted in: strict by default, refuses rather than falling back to the pool"
@@ -680,9 +754,11 @@ fn control_only_group_serves_inference_only_once_opted_in() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("research"),
+            None,
+            Some("research")
         ),
         Some(0),
         "opted in: the group's own `--group` ask may now select the control account"
@@ -1137,9 +1213,11 @@ fn reload_picks_up_a_group_opting_in_to_the_control_account() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("research"),
+            None,
+            Some("research")
         ),
         None,
         "not opted in at boot: strict by default, refuses rather than falling back to the pool"
@@ -1172,9 +1250,11 @@ fn reload_picks_up_a_group_opting_in_to_the_control_account() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("research"),
+            None,
+            Some("research")
         ),
         Some(0),
         "a live opt-in write must be picked up with no restart"
@@ -1225,7 +1305,9 @@ fn a_group_reload_mid_select_never_routes_on_a_mix_of_two_versions() {
             OffsetDateTime::now_utc(),
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
+            None,
             None,
             Some("g"),
         )

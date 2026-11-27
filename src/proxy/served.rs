@@ -24,6 +24,8 @@ pub(crate) enum WireFold<'a> {
     /// Responses turn closes calls started by the previous response; auxiliary model calls
     /// leave them running.
     Codex { path: &'a str },
+    /// A Kiro request: its wire session is folded in Task 5, so nothing yet.
+    Kiro,
 }
 
 impl WireFold<'_> {
@@ -31,6 +33,7 @@ impl WireFold<'_> {
         match self {
             Self::Anthropic { .. } => Provider::Anthropic,
             Self::Codex { .. } => Provider::Codex,
+            Self::Kiro => Provider::Kiro,
         }
     }
 }
@@ -81,6 +84,7 @@ pub(crate) fn record_served_request(manager: &Manager, served: ServedRequest<'_>
             tool_uses,
             tool_results,
         ),
+        WireFold::Kiro => {}
     }
     manager.push_log(RequestLogEntry {
         time: served.served_at,

@@ -327,7 +327,7 @@ pub enum PathClass {
     Messages,
     /// Any other `/v1/` path (`/v1/models`, ...).
     V1Other,
-    /// A Codex path ([`crate::base::provider::Provider::of_path`]).
+    /// A Codex request ([`crate::base::provider::Provider::of_request`]).
     Codex,
     /// `/api/...`, where Claude Code's unkeyed `HEAD /api/hello` lands.
     Api,
@@ -335,9 +335,10 @@ pub enum PathClass {
 }
 
 impl PathClass {
-    pub fn of(path: &str) -> Self {
-        if crate::base::provider::Provider::of_path(path) == crate::base::provider::Provider::Codex
-        {
+    /// `provider` is the request's, as `handle` decided it. A Kiro call (`POST /`) is
+    /// [`Self::Other`], as it was before Kiro had a provider.
+    pub fn of(provider: crate::base::provider::Provider, path: &str) -> Self {
+        if provider == crate::base::provider::Provider::Codex {
             Self::Codex
         } else if path == "/v1/messages" || path.starts_with("/v1/messages/") {
             Self::Messages
@@ -710,7 +711,10 @@ mod tests {
             50_002,
         );
         counters.record(
-            Unkeyed::Request(PathClass::of("/v1/messages")),
+            Unkeyed::Request(PathClass::of(
+                crate::base::provider::Provider::Anthropic,
+                "/v1/messages",
+            )),
             UaFamily::Missing,
             50_003,
         );
@@ -735,19 +739,40 @@ mod tests {
 
     #[test]
     fn path_and_host_classes() {
-        assert_eq!(PathClass::of("/v1/messages"), PathClass::Messages);
         assert_eq!(
-            PathClass::of("/v1/messages/count_tokens"),
+            PathClass::of(crate::base::provider::Provider::Anthropic, "/v1/messages"),
             PathClass::Messages
         );
-        assert_eq!(PathClass::of("/v1/messagesx"), PathClass::V1Other);
-        assert_eq!(PathClass::of("/v1/models"), PathClass::V1Other);
-        assert_eq!(PathClass::of("/api/hello"), PathClass::Api);
         assert_eq!(
-            PathClass::of("/backend-api/codex/responses"),
+            PathClass::of(
+                crate::base::provider::Provider::Anthropic,
+                "/v1/messages/count_tokens"
+            ),
+            PathClass::Messages
+        );
+        assert_eq!(
+            PathClass::of(crate::base::provider::Provider::Anthropic, "/v1/messagesx"),
+            PathClass::V1Other
+        );
+        assert_eq!(
+            PathClass::of(crate::base::provider::Provider::Anthropic, "/v1/models"),
+            PathClass::V1Other
+        );
+        assert_eq!(
+            PathClass::of(crate::base::provider::Provider::Anthropic, "/api/hello"),
+            PathClass::Api
+        );
+        assert_eq!(
+            PathClass::of(
+                crate::base::provider::Provider::Codex,
+                "/backend-api/codex/responses"
+            ),
             PathClass::Codex
         );
-        assert_eq!(PathClass::of("/"), PathClass::Other);
+        assert_eq!(
+            PathClass::of(crate::base::provider::Provider::Anthropic, "/"),
+            PathClass::Other
+        );
         assert_eq!(
             ConnectClass::of("API.anthropic.com"),
             ConnectClass::AnthropicApi

@@ -419,9 +419,8 @@ impl std::fmt::Debug for PendingCodexWriteback {
 impl PendingCodexWriteback {
     pub(in crate::manager) fn from_config(account: &config::Account) -> Option<Self> {
         match account.provider {
-            crate::base::provider::Provider::Anthropic | crate::base::provider::Provider::Kiro => {
-                return None;
-            }
+            crate::base::provider::Provider::Anthropic => return None,
+            crate::base::provider::Provider::Kiro => return None,
             crate::base::provider::Provider::Codex => {}
         }
         account.codex_home.as_ref()?;
@@ -467,7 +466,7 @@ impl PendingCodexWriteback {
 /// from `path` alone (the caller's already query-stripped request path), never
 /// from a session/affinity key — see [`classify_request`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::manager) enum RequestClass {
+pub(crate) enum RequestClass {
     /// `/v1/messages`, `/v1/messages/count_tokens` and Codex's
     /// `/backend-api/codex/responses` — pool only. **Never** the control
     /// account, even when `controlAccount` names an ENABLED (pooled) account —
@@ -498,17 +497,28 @@ pub(in crate::manager) enum RequestClass {
 // that credential IS the control account. So the control-preferred pick below
 // is the bearer-less fallback, not the identity plane's main road.
 
-/// Classify an unpinned request's path into the three-way split. Inference is
-/// whatever the path's own provider calls inference
+/// Classify an unpinned request into the three-way split. `provider` is the one `handle`
+/// computed ([`crate::base::provider::Provider::of_request`]) and `target` the request's
+/// `x-amz-target`. Inference is whatever that provider calls inference: a Kiro request by its
+/// target ([`crate::base::provider::Provider::is_kiro_inference`]), since every Kiro call is
+/// `POST /`; any other by its path
 /// ([`crate::base::provider::Provider::is_inference_path`]): exact matches only,
 /// which keeps `stable_session_key`'s `/v1/messages/count_tokens must NOT
 /// prefix-match /v1/messages` guard, read from the one list in
 /// `crate::base::provider` rather than a copy here that could drift from it. Prefix
 /// match for the two noise paths, matching the bridge's own examples
 /// (`/api/event_logging/v2/batch`, and any `/mcp-registry...` route).
-pub(in crate::manager) fn classify_request(path: &str) -> RequestClass {
-    let provider = crate::base::provider::Provider::of_path(path);
-    if provider.is_inference_path(path) {
+pub(crate) fn classify_request(
+    provider: crate::base::provider::Provider,
+    path: &str,
+    target: Option<&str>,
+) -> RequestClass {
+    use crate::base::provider::Provider;
+    let inference = match provider {
+        Provider::Kiro => target.is_some_and(Provider::is_kiro_inference),
+        Provider::Anthropic | Provider::Codex => provider.is_inference_path(path),
+    };
+    if inference {
         RequestClass::Inference
     } else if path.starts_with("/api/event_logging") || path.starts_with("/mcp-registry") {
         RequestClass::Noise

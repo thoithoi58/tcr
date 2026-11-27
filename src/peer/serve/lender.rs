@@ -229,12 +229,20 @@ where
     // lender-side refusal happens after the bytes are already in this process.
     // Kept because an older or a malicious borrower is exactly the case a
     // backstop is for.
-    if !serve_is_allowed_for_path(&request.path) {
+    // The provider from the frame's own headers, so a Kiro call (named only by its
+    // `x-amz-target`) is refused here too rather than read as an Anthropic `POST /`.
+    let frame_headers: axum::http::HeaderMap = request
+        .headers
+        .iter()
+        .filter_map(|(name, value)| Some((name.parse().ok()?, value.parse().ok()?)))
+        .collect();
+    let provider = crate::base::provider::Provider::of_request(&request.path, &frame_headers);
+    if !serve_is_allowed_for_path(provider, &request.path) {
         bail!(
             "peer serve: {} refused for path {}, a relayed request may never carry {}",
             session.peer.display(),
             request.path,
-            refused_path_kind(&request.path)
+            refused_path_kind(provider, &request.path)
         );
     }
     // The method is HONOURED, which for this build means exactly one method is

@@ -176,7 +176,9 @@ impl Tally {
                     return Some(codex_refused_pool_response());
                 }
             }
-            Provider::Anthropic | Provider::Kiro => {}
+            Provider::Anthropic => {}
+            // The refused-pool answer is a ChatGPT one.
+            Provider::Kiro => {}
         }
         None
     }
@@ -219,7 +221,11 @@ pub(super) struct Wants<'a> {
     pub(super) model: Option<&'a str>,
     /// The session key affinity pins on, if any.
     pub(super) session_key: Option<u64>,
+    /// The request's provider, as `handle` decided it (`Provider::of_request`).
+    pub(super) provider: Provider,
     pub(super) path: &'a str,
+    /// The request's `x-amz-target`, which names a Kiro call's operation.
+    pub(super) target: Option<&'a str>,
     /// The raw per-connection key, the noise-routing grain.
     pub(super) conn_key: Option<u64>,
     pub(super) group: Option<&'a str>,
@@ -349,7 +355,9 @@ impl Ladder {
                 now,
                 wants.model,
                 wants.session_key,
+                wants.provider,
                 wants.path,
+                wants.target,
                 wants.conn_key,
                 wants.group,
             ),
@@ -379,7 +387,13 @@ impl Ladder {
                 manager.warm_window(wants.session_key),
             ),
             None if strict_group.is_none() && manager.revalidation_serve_enabled() => manager
-                .select_revalidation(&self.tried, now, wants.model, wants.session_key, wants.path),
+                .select_revalidation(
+                    &self.tried,
+                    now,
+                    wants.model,
+                    wants.session_key,
+                    wants.provider,
+                ),
             None => None,
         }
     }

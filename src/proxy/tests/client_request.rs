@@ -291,7 +291,15 @@ fn stable_session_key(
 ) -> Option<(u64, SessionKind)> {
     let parsed =
         crate::records::request_body::RequestBody::parse(Bytes::copy_from_slice(body), false);
-    super::stable_session_key(headers, &parsed, secrets, method, path, client_is_loopback)
+    super::stable_session_key(
+        headers,
+        &parsed,
+        secrets,
+        method,
+        Provider::of_request(path, headers),
+        path,
+        client_is_loopback,
+    )
 }
 
 fn messages_key(

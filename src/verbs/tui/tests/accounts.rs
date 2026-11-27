@@ -134,6 +134,7 @@ fn one_cursor_marker_per_provider() {
     snapshot.current_by_provider = crate::records::stats::CurrentByProvider {
         anthropic: Some(2),
         codex: Some(3),
+        kiro: None,
     };
     snapshot.current = Some(3);
     let rows = buffer_rows(&accounts_buffer(&snapshot, FULL_LAYOUT_MIN_WIDTH, 12, 0));

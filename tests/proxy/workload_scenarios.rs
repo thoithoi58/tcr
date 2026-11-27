@@ -1874,7 +1874,13 @@ mod quota_replay {
     ) -> (WaitReason, Option<i64>) {
         let now = t0() + Duration::milliseconds(at);
         let model = Some(MODELS[request.family]);
-        let routed = manager.routing_candidates(now, model, request.path());
+        let routed = manager.routing_candidates(
+            now,
+            model,
+            Provider::of_path(request.path()),
+            request.path(),
+            None,
+        );
         if routed.pass.is_none() {
             let wake = routed.free_at.map(|at| to_ms(at) - to_ms(t0()));
             // Ask the production predicates at their own deadline. A soft
@@ -2152,7 +2158,13 @@ mod quota_replay {
                 // Do not infer this from a soft threshold or an empty pool.
                 let first = *queue.values().next().unwrap().front().unwrap();
                 let request = &requests[first];
-                let routed = manager.routing_candidates(now, Some(MODELS[family]), request.path());
+                let routed = manager.routing_candidates(
+                    now,
+                    Some(MODELS[family]),
+                    Provider::of_path(request.path()),
+                    request.path(),
+                    None,
+                );
                 let provider_accounts = slots
                     .iter()
                     .filter(|slot| slot.provider == request.provider())
@@ -2178,7 +2190,7 @@ mod quota_replay {
                             now,
                             Some(MODELS[family]),
                             Some(request.session),
-                            request.path()
+                            Provider::of_path(request.path())
                         ),
                         None
                     );
@@ -2213,7 +2225,7 @@ mod quota_replay {
                                 now,
                                 Some(MODELS[request.family]),
                                 Some(request.session),
-                                request.path(),
+                                Provider::of_path(request.path()),
                             );
                             if at >= TRAINING && pick.is_some() {
                                 score.revalidations += 1;

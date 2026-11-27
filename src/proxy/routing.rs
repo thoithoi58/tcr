@@ -113,7 +113,16 @@ pub struct ModelRouting {
 const fn inference_path(provider: Provider) -> &'static str {
     match provider {
         Provider::Anthropic => "/v1/messages",
-        Provider::Codex | Provider::Kiro => crate::base::provider::CODEX_RESPONSES_PATH,
+        Provider::Codex => crate::base::provider::CODEX_RESPONSES_PATH,
+        Provider::Kiro => "/",
+    }
+}
+
+/// The `x-amz-target` that request carries: a Kiro call is named by it, not by its path.
+const fn inference_target(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Anthropic | Provider::Codex => None,
+        Provider::Kiro => Some(crate::base::provider::KIRO_CHAT_TARGET),
     }
 }
 
@@ -155,7 +164,10 @@ fn provider_routing(
         }),
         None => None,
     };
-    let serving = manager.routing_candidates(now, None, path).pass.is_some();
+    let serving = manager
+        .routing_candidates(now, None, provider, path, inference_target(provider))
+        .pass
+        .is_some();
     let state = state(serving, &models, last_error.as_ref());
     Some(ProviderRouting {
         provider,
@@ -163,8 +175,9 @@ fn provider_routing(
         last_error,
         models,
         reset_credits_available: match provider {
+            Provider::Anthropic => None,
             // Kiro has no banked resets (wired in a later task).
-            Provider::Anthropic | Provider::Kiro => None,
+            Provider::Kiro => None,
             Provider::Codex => reset_credits_total(&manager.snapshot(now).accounts),
         },
     })
@@ -211,7 +224,11 @@ fn catalogue(provider: Provider, seen: &BTreeSet<String>) -> Vec<(String, Vec<St
                 (!ids.is_empty()).then(|| (family.to_owned(), ids))
             })
             .collect(),
-        Provider::Codex | Provider::Kiro => seen
+        Provider::Codex => seen
+            .iter()
+            .map(|id| (id.clone(), vec![id.clone()]))
+            .collect(),
+        Provider::Kiro => seen
             .iter()
             .map(|id| (id.clone(), vec![id.clone()]))
             .collect(),
@@ -226,7 +243,13 @@ fn model_routing(
     ids: Vec<String>,
     now: OffsetDateTime,
 ) -> Option<ModelRouting> {
-    let found = manager.routing_candidates(now, ids.first().map(String::as_str), path);
+    let found = manager.routing_candidates(
+        now,
+        ids.first().map(String::as_str),
+        provider,
+        path,
+        inference_target(provider),
+    );
     if let Some(pass) = found.pass {
         return Some(ModelRouting {
             model,
@@ -239,9 +262,9 @@ fn model_routing(
     }
     let gates = match provider {
         Provider::Anthropic => crate::records::stats::describe_gates(&found.gated),
-        Provider::Codex | Provider::Kiro => {
-            crate::records::stats::describe_codex_gates(&found.gated)
-        }
+        Provider::Codex => crate::records::stats::describe_codex_gates(&found.gated),
+        // Kiro: Codex's gate wording names Codex; the generic one until Kiro's own.
+        Provider::Kiro => crate::records::stats::describe_gates(&found.gated),
     };
     let frees_at = match found.free_at {
         Some(at) => Some(utc(at)?),

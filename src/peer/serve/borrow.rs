@@ -115,7 +115,7 @@ pub async fn open_serve_within(
     // OUTSIDE the deadline, and first: the path refusal is unconditional and
     // decides without touching the network, so putting it inside a timeout
     // would only make it possible for a clock to change its answer.
-    if !serve_is_allowed_for_path(ask.path) {
+    if !serve_is_allowed_for_path(ask.provider(), ask.path) {
         tracing::debug!(
             path = ask.path,
             "peer serve: refused before opening anything, this path is never relayed"

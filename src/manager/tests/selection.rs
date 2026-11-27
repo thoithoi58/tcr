@@ -192,7 +192,13 @@ fn revalidation_serves_least_utilized_when_all_over_threshold() {
         "every account is over the soft threshold → normal select benches all"
     );
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(1),
         "revalidation serves the least-utilized allowed account"
     );
@@ -215,14 +221,26 @@ fn revalidation_honors_pin_through_threshold() {
     seed_pin(&manager, key, 2, odt_to_ms(now));
 
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, Some(key), "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            Some(key),
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(2),
         "pin-honor serves the session's warm pinned account, NOT the least-utilized other"
     );
     // The pin-honor path must NOT have burned the fallback throttle window: an
     // unaffiliated (no-pin) fallback serve still succeeds immediately.
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(0),
         "pin-honor does not consume the fallback anti-storm window"
     );
@@ -235,7 +253,13 @@ fn revalidation_honors_pin_through_threshold() {
     set_over_threshold(&manager2, 2, 0.999, "rejected"); // pin now blocked
     seed_pin(&manager2, key, 2, odt_to_ms(now));
     assert_eq!(
-        manager2.select_revalidation(&HashSet::new(), now, None, Some(key), "/v1/messages"),
+        manager2.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            Some(key),
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(0),
         "a rejected pin falls back to the least-utilized survivor"
     );
@@ -275,7 +299,13 @@ fn revalidation_keeps_the_pin_when_it_is_merely_tried() {
     // not rejected, no hold. It clears every ACCOUNT-level hard gate.
     let tried = HashSet::from([2usize]);
     assert_eq!(
-        manager.select_revalidation(&tried, now, None, Some(key), "/v1/messages"),
+        manager.select_revalidation(
+            &tried,
+            now,
+            None,
+            Some(key),
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(0),
         "a tried pin cannot serve THIS request → the least-utilized survivor does"
     );
@@ -308,7 +338,13 @@ fn revalidation_rekeys_when_the_pin_fails_a_hard_gate() {
     set_over_threshold(&rejected, 2, 0.999, "rejected");
     pin_session(&rejected, 2);
     assert_eq!(
-        rejected.select_revalidation(&tried, now, None, Some(key), "/v1/messages"),
+        rejected.select_revalidation(
+            &tried,
+            now,
+            None,
+            Some(key),
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(0),
         "a rejected pin is skipped; the least-utilized survivor serves"
     );
@@ -330,7 +366,13 @@ fn revalidation_rekeys_when_the_pin_fails_a_hard_gate() {
     }
     pin_session(&held, 2);
     assert_eq!(
-        held.select_revalidation(&tried, now, None, Some(key), "/v1/messages"),
+        held.select_revalidation(
+            &tried,
+            now,
+            None,
+            Some(key),
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(0),
         "a pin held past its cache lifetime is skipped; the survivor serves"
     );
@@ -351,7 +393,13 @@ fn revalidation_skips_rejected_accounts() {
 
     let now = OffsetDateTime::now_utc();
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(1),
         "the least-utilized account is rejected → skip it, serve the allowed one"
     );
@@ -363,7 +411,13 @@ fn revalidation_skips_rejected_accounts() {
     set_over_threshold(&manager2, 0, 0.960, "rejected");
     set_over_threshold(&manager2, 1, 0.990, "rejected");
     assert_eq!(
-        manager2.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager2.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         None,
         "all accounts rejected → no revalidation target, honest 429"
     );
@@ -381,7 +435,13 @@ fn revalidation_skips_hard_held_account() {
     }
     let now = OffsetDateTime::now_utc();
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(1),
         "a live-held account is a HARD block — skipped even as least-utilized"
     );
@@ -396,12 +456,24 @@ fn revalidation_throttle_spacing_respected() {
     set_over_threshold(&manager, 1, 0.990, "allowed_warning");
     let now = OffsetDateTime::now_utc();
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         Some(0),
         "first call serves"
     );
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, "/v1/messages"),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            crate::base::provider::Provider::Anthropic
+        ),
         None,
         "a second call within the spacing window is throttled to None"
     );
@@ -445,7 +517,7 @@ fn revalidation_fable_skips_fable_exhausted() {
             now,
             Some("claude-fable-5"),
             None,
-            "/v1/messages"
+            crate::base::provider::Provider::Anthropic
         ),
         Some(1),
         "a Fable request skips the Fable-exhausted account even when least-utilized"
@@ -460,7 +532,7 @@ fn revalidation_fable_skips_fable_exhausted() {
             now,
             Some("claude-opus-4-6"),
             None,
-            "/v1/messages"
+            crate::base::provider::Provider::Anthropic
         ),
         Some(0),
         "a non-Fable request still serves the Fable-exhausted account"

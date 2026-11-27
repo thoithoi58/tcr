@@ -54,8 +54,8 @@ impl Manager {
     /// The winner's `last_selected_seq` is stamped and ONE `tracing::info!` names the
     /// path (pin-honor vs fallback), the account, and its utilization.
     ///
-    /// `path` is the request's query-stripped path, the argument [`Self::select`]
-    /// takes, and for the same reason: its provider decides which accounts this
+    /// `provider` is the request's own, the one `handle` decided and
+    /// [`Self::select_with_group`] takes, and for the same reason: it decides which accounts this
     /// serve may land on, ahead of every other gate. A mixed fleet whose Anthropic
     /// half reads over the threshold has its idle accounts on the OTHER provider,
     /// and the least-utilized pick below would otherwise reach for exactly those.
@@ -65,7 +65,7 @@ impl Manager {
         now: OffsetDateTime,
         model: Option<&str>,
         affinity: Option<u64>,
-        path: &str,
+        provider: crate::base::provider::Provider,
     ) -> Option<usize> {
         // Live-reload group membership/settings — same call `select_with_group`
         // makes, so a session revalidated through THIS path also sees a just-
@@ -80,8 +80,7 @@ impl Manager {
 
         let groups = self.groups();
         let now_ms = odt_to_ms(now);
-        // Derived exactly as `select_with_group` derives them.
-        let provider = crate::base::provider::Provider::of_path(path);
+        // Derived exactly as `select_with_group` derives them, from the caller's provider.
         let filtered_tried = self.exclude_unsupported_codex_exits(tried, provider);
         let tried = filtered_tried.as_ref();
         // The Fable weekly bucket is an Anthropic fact; a Codex request never consults it.

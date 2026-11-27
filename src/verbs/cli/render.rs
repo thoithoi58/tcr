@@ -104,9 +104,8 @@ fn window_length_label(minutes: u32) -> String {
 fn held_windows(a: &AccountSnapshot, threshold: f64) -> Vec<HeldWindow> {
     let label = |fixed: &str, minutes: Option<u32>| match a.provider {
         Provider::Anthropic => fixed.to_string(),
-        Provider::Codex | Provider::Kiro => {
-            minutes.map_or_else(|| fixed.to_string(), window_length_label)
-        }
+        Provider::Codex => minutes.map_or_else(|| fixed.to_string(), window_length_label),
+        Provider::Kiro => fixed.to_string(),
     };
     let mut held = Vec::new();
     for (label, util, reset) in [
@@ -313,7 +312,8 @@ pub fn render_accounts(snapshot: &StatsSnapshot, source: StatusSource) -> String
     let mut out = String::new();
     for a in &snapshot.accounts {
         let provider = match a.provider {
-            Provider::Codex | Provider::Kiro => " provider=codex",
+            Provider::Codex => " provider=codex",
+            Provider::Kiro => " provider=kiro",
             Provider::Anthropic => "",
         };
         let five_hour = unreported_window(a, "5h", "fiveHour")
@@ -456,7 +456,9 @@ fn unreported_window(a: &AccountSnapshot, label: &str, window: &str) -> Option<S
             return (window == "fiveHour" && a.five_hour_absent_on_plan)
                 .then(|| format!("{label}=none"));
         }
-        Provider::Codex | Provider::Kiro => a.codex.quota_windows.as_ref()?,
+        Provider::Codex => a.codex.quota_windows.as_ref()?,
+        // Kiro reports no window list yet.
+        Provider::Kiro => return None,
     };
     (!reported.iter().any(|w| w == window)).then(|| format!("{label}=none"))
 }
@@ -519,7 +521,9 @@ pub(super) fn codex_tail(a: &AccountSnapshot) -> String {
             return claude_resets_token(a.codex.banked_resets.as_ref())
                 + &auto_reset_token(a.codex.auto_reset.as_ref());
         }
-        Provider::Codex | Provider::Kiro => {}
+        // Every token below is a Codex fact.
+        Provider::Kiro => return String::new(),
+        Provider::Codex => {}
     }
     let mut tail = String::new();
     if let Some(resets) = &a.codex.reset_credits {
@@ -733,11 +737,13 @@ pub(super) fn account_status_rows_at(
                     None,
                     None,
                 ),
-                Provider::Codex | Provider::Kiro => (
+                Provider::Codex => (
                     a.codex.clone(),
                     codex_route.cloned(),
                     codex_traffic.cloned(),
                 ),
+                // The Codex route and traffic are Codex's; Kiro has neither.
+                Provider::Kiro => (a.codex.clone(), None, None),
             };
             let held: Vec<tcr_status_wire::HeldWindowRow> = held_windows(a, threshold)
                 .into_iter()
@@ -1034,7 +1040,8 @@ pub(super) fn account_status_rows_at(
                 // A config fact, real on both paths like `groups`.
                 provider: match a.provider {
                     Provider::Anthropic => None,
-                    Provider::Codex | Provider::Kiro => Some(a.provider.as_str().to_string()),
+                    Provider::Codex => Some(a.provider.as_str().to_string()),
+                    Provider::Kiro => Some(a.provider.as_str().to_string()),
                 },
                 // What a Codex account reports and an Anthropic one never does
                 // (`CodexFacts`), copied from the snapshot. No `source` guard:

@@ -443,9 +443,9 @@ impl AccountSnapshot {
                 self.seat_tier.as_deref(),
                 self.plan_display_name.as_deref(),
             ),
-            Provider::Codex | Provider::Kiro => {
-                tcr_status_wire::codex_plan_label(self.organization_type.as_deref())
-            }
+            Provider::Codex => tcr_status_wire::codex_plan_label(self.organization_type.as_deref()),
+            // Kiro: its plan label is wired in a later task.
+            Provider::Kiro => None,
         }
     }
 
@@ -461,7 +461,9 @@ impl AccountSnapshot {
     pub fn relogin_why(&self, home: Option<&Path>) -> Option<String> {
         match self.provider {
             Provider::Anthropic => return None,
-            Provider::Codex | Provider::Kiro => {}
+            // The login error read below is a ChatGPT refresh's.
+            Provider::Kiro => return None,
+            Provider::Codex => {}
         }
         let code = self.codex.login_error.as_deref()?;
         Some(match code {
@@ -551,6 +553,7 @@ pub struct SessionSnapshot {
 pub struct CurrentByProvider {
     pub anthropic: Option<usize>,
     pub codex: Option<usize>,
+    pub kiro: Option<usize>,
 }
 
 impl CurrentByProvider {
@@ -558,7 +561,8 @@ impl CurrentByProvider {
     pub const fn get(&self, provider: Provider) -> Option<usize> {
         match provider {
             Provider::Anthropic => self.anthropic,
-            Provider::Codex | Provider::Kiro => self.codex,
+            Provider::Codex => self.codex,
+            Provider::Kiro => self.kiro,
         }
     }
 
@@ -566,7 +570,8 @@ impl CurrentByProvider {
     pub const fn set(&mut self, provider: Provider, idx: usize) {
         match provider {
             Provider::Anthropic => self.anthropic = Some(idx),
-            Provider::Codex | Provider::Kiro => self.codex = Some(idx),
+            Provider::Codex => self.codex = Some(idx),
+            Provider::Kiro => self.kiro = Some(idx),
         }
     }
 }

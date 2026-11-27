@@ -691,7 +691,7 @@ fn codex_paths_never_open_a_relay() {
         "/backend-api",
     ] {
         assert!(
-            !serve::serve_is_allowed_for_path(path),
+            !serve::serve_is_allowed_for_path(Provider::of_path(path), path),
             "{path} is a Codex path and must never be relayed"
         );
         let ask = ask_for(path);
@@ -700,8 +700,14 @@ fn codex_paths_never_open_a_relay() {
             "{path} must not even build a frame"
         );
     }
-    assert!(serve::serve_is_allowed_for_path("/v1/messages"));
-    assert!(serve::serve_is_allowed_for_path("/backend-apix/evil"));
+    assert!(serve::serve_is_allowed_for_path(
+        Provider::Anthropic,
+        "/v1/messages"
+    ));
+    assert!(serve::serve_is_allowed_for_path(
+        Provider::of_path("/backend-apix/evil"),
+        "/backend-apix/evil"
+    ));
 }
 
 /// **A lender refuses a Codex path IN A FRAME, even with a Codex account to

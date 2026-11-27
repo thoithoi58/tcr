@@ -22,13 +22,15 @@ pub fn codex_account_login_refusal(name: &str) -> String {
 pub(super) fn refuse_a_non_claude_row(account: &Account) -> anyhow::Result<()> {
     match account.provider {
         crate::base::provider::Provider::Anthropic => Ok(()),
-        crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
-            Err(LoginRefusal {
-                code: LoginRefusal::ACCOUNT_IS_CODEX,
-                reason: codex_account_login_refusal(&account.name),
-            }
-            .into())
+        crate::base::provider::Provider::Codex => Err(LoginRefusal {
+            code: LoginRefusal::ACCOUNT_IS_CODEX,
+            reason: codex_account_login_refusal(&account.name),
         }
+        .into()),
+        crate::base::provider::Provider::Kiro => anyhow::bail!(
+            "'{}' is a Kiro account; `tcr login` signs in Claude accounts only. Nothing was written.",
+            account.name
+        ),
     }
 }
 

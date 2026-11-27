@@ -557,7 +557,9 @@ impl Quota {
                     .map(crate::records::claude_resets::ClaudeResetBank::wire),
                 ..crate::records::stats::CodexFacts::default()
             },
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            // Kiro's facts are wired in a later task; it reports none of Codex's.
+            crate::base::provider::Provider::Kiro => crate::records::stats::CodexFacts::default(),
+            crate::base::provider::Provider::Codex => {
                 let windows = self.codex.windows();
                 crate::records::stats::CodexFacts {
                     quota_windows: windows.map(|w| w.wire_names()),
