@@ -86,12 +86,18 @@ impl Server {
     }
 
     async fn chat(&self) -> (StatusCode, HeaderMap, Bytes) {
+        self.chat_with(chat_body()).await
+    }
+
+    /// One chat on a connection of its own: the proxy falls back to pinning by connection when a
+    /// request names no identity, so a reused connection would keep turns together on its own.
+    async fn chat_with(&self, body: String) -> (StatusCode, HeaderMap, Bytes) {
         let response = tcr::test_support::loopback::client_with_timeout(Duration::from_secs(30))
             .post(format!("http://127.0.0.1:{}/", self.port))
             .header("authorization", "Bearer client-own")
             .header("content-type", "application/x-amz-json-1.0")
             .header("x-amz-target", CHAT_TARGET)
-            .body(chat_body())
+            .body(body)
             .send()
             .await
             .expect("the proxy answers");
@@ -225,30 +231,7 @@ async fn kiro_chat_is_sent_with_the_pooled_bearer_and_arn() {
     let kiro = spawn_stub("kiro", ledger.clone());
     let server = start_server(&upstream, &kiro).await;
 
-    let auth = server.home.path().join("kiro-auth.json");
-    std::fs::write(
-        &auth,
-        format!(
-            r#"{{"token":{{"access_token":"kiro-access-1","refresh_token":"kiro-refresh-1","expires_at":"2099-01-01T00:00:00Z","region":"us-east-1"}},"registration":{{"client_id":"kiro-client-1","client_secret":"kiro-secret-1","client_secret_expires_at":"2099-01-01T00:00:00Z"}},"profile":{{"arn":"{SERVING_ARN}"}}}}"#
-        ),
-    )
-    .unwrap();
-    let mut login = crate::tcr_env::tcr(server.home.path());
-    login
-        .current_dir(server.home.path())
-        .args(["login", "--from-kiro", "--config"])
-        .arg(&server.config)
-        .env("TCR_KIRO_AUTH", &auth);
-    let out = tokio::task::spawn_blocking(move || login.output())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "login: {} {}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    login_kiro(&server, "kiro-access-1", SERVING_ARN).await;
 
     let (status, headers, answer) = server.chat().await;
     assert_eq!(
@@ -276,4 +259,89 @@ async fn kiro_chat_is_sent_with_the_pooled_bearer_and_arn() {
         String::from_utf8_lossy(&got.body),
         chat_body().replace(CLIENT_ARN, SERVING_ARN)
     );
+}
+
+/// `tcr login --from-kiro` against the running server, importing a login with this bearer and ARN.
+async fn login_kiro(server: &Server, access_token: &str, arn: &str) {
+    let auth = server
+        .home
+        .path()
+        .join(format!("kiro-auth-{access_token}.json"));
+    std::fs::write(
+        &auth,
+        format!(
+            r#"{{"token":{{"access_token":"{access_token}","refresh_token":"kiro-refresh-{access_token}","expires_at":"2099-01-01T00:00:00Z","region":"us-east-1"}},"registration":{{"client_id":"kiro-client-1","client_secret":"kiro-secret-1","client_secret_expires_at":"2099-01-01T00:00:00Z"}},"profile":{{"arn":"{arn}"}}}}"#
+        ),
+    )
+    .unwrap();
+    let mut login = crate::tcr_env::tcr(server.home.path());
+    login
+        .current_dir(server.home.path())
+        .args(["login", "--from-kiro", "--config"])
+        .arg(&server.config)
+        .env("TCR_KIRO_AUTH", &auth);
+    let out = tokio::task::spawn_blocking(move || login.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "login: {} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `tcr priority <name> --first` against the running server.
+async fn prefer(server: &Server, name: &str) {
+    let mut cmd = crate::tcr_env::tcr(server.home.path());
+    cmd.current_dir(server.home.path())
+        .args(["priority", name, "--first", "--config"])
+        .arg(&server.config);
+    let out = tokio::task::spawn_blocking(move || cmd.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(out.status.success(), "priority: {out:?}");
+}
+
+/// Three turns of one conversation, each on a fresh connection, stay on one account. Priority is moved
+/// between turns, so only the conversation pin keeps the bearer.
+#[tokio::test(flavor = "multi_thread")]
+async fn kiro_conversation_stays_on_one_account() {
+    let ledger = Ledger::default();
+    let upstream = spawn_stub("anthropic", ledger.clone());
+    let kiro = spawn_stub("kiro", ledger.clone());
+    let server = start_server(&upstream, &kiro).await;
+    login_kiro(&server, "kiro-access-1", SERVING_ARN).await;
+    login_kiro(
+        &server,
+        "kiro-access-2",
+        "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE2",
+    )
+    .await;
+
+    let body = chat_body().replace(
+        r#"{"chatTriggerType""#,
+        r#"{"conversationId":"conv-1","chatTriggerType""#,
+    );
+    // Rows are named from the ARN's tail; the first import is first in rotation. Before each
+    // later turn the OTHER row is moved to the front, so an unpinned pick would switch accounts.
+    for (turn, front) in [None, Some("kiro-OFILE2"), Some("kiro-ROFILE")]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(name) = front {
+            prefer(&server, name).await;
+        }
+        let (status, _, _) = server.chat_with(body.clone()).await;
+        assert_eq!(status, StatusCode::OK, "turn {turn}");
+    }
+    let seen = ledger.0.lock().unwrap().clone();
+    let bearers: Vec<_> = seen
+        .iter()
+        .map(|s| s.headers["authorization"].to_str().unwrap().to_string())
+        .collect();
+    assert_eq!(bearers.len(), 3, "{seen:?}");
+    assert!(bearers.iter().all(|b| *b == bearers[0]), "{bearers:?}");
 }
