@@ -101,7 +101,9 @@ impl Manager {
         // rotation, or a pairing that would stamp it onto the other provider's row.
         let probe = crate::base::identity::probe(provider, name, account_uuid, org_uuid, org_name);
         let sync_pending = match provider {
-            crate::base::provider::Provider::Anthropic => None,
+            crate::base::provider::Provider::Anthropic | crate::base::provider::Provider::Kiro => {
+                None
+            }
             crate::base::provider::Provider::Codex => {
                 let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
                 accounts

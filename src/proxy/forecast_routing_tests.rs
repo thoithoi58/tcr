@@ -335,7 +335,7 @@ async fn every_field_and_its_type() {
 
     let providers = document["providers"].as_array().expect("providers array");
     let names: Vec<_> = providers.iter().map(|p| p["provider"].as_str()).collect();
-    assert_eq!(names, [Some("anthropic"), Some("codex")]);
+    assert_eq!(names, [Some("anthropic"), Some("codex"), Some("kiro")]);
     for provider in providers {
         if provider["provider"] == "codex" {
             assert_eq!(
@@ -815,11 +815,11 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
     use tower::ServiceExt as _;
     let request_model = match provider {
         Provider::Anthropic => "claude-opus-request-only",
-        Provider::Codex => "gpt-request-only",
+        Provider::Codex | Provider::Kiro => "gpt-request-only",
     };
     let response_model = match provider {
         Provider::Anthropic => "claude-sonnet-5-5",
-        Provider::Codex => "gpt-response-only",
+        Provider::Codex | Provider::Kiro => "gpt-response-only",
     };
     let mut value = serde_json::json!({"id":"fake-response", "type":"message", "role":"assistant", "content":[]});
     if named {
@@ -834,7 +834,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
                 "event: message_start\ndata: {}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n",
                 serde_json::json!({"type":"message_start", "message":value})
             ),
-            Provider::Codex => format!(
+            Provider::Codex | Provider::Kiro => format!(
                 "event: response.completed\ndata: {}\n\n",
                 serde_json::json!({"type":"response.completed", "response":value})
             ),
@@ -869,7 +869,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
     });
     let path = match provider {
         Provider::Anthropic => "/v1/messages",
-        Provider::Codex => crate::base::provider::CODEX_RESPONSES_PATH,
+        Provider::Codex | Provider::Kiro => crate::base::provider::CODEX_RESPONSES_PATH,
     };
     let mut req = Request::builder().method(Method::POST).uri(path)
             .header(HOST,"127.0.0.1").header(CONTENT_TYPE,"application/json")
@@ -891,7 +891,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
                 .unwrap();
         match provider {
             Provider::Anthropic => event["message"].clone(),
-            Provider::Codex => event["response"].clone(),
+            Provider::Codex | Provider::Kiro => event["response"].clone(),
         }
     } else {
         serde_json::from_slice(&bytes).unwrap()
@@ -935,7 +935,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
     let doc = document(manager).await;
     let slot = match provider {
         Provider::Anthropic => 0,
-        Provider::Codex => 1,
+        Provider::Codex | Provider::Kiro => 1,
     };
     let ids: Vec<_> = doc["providers"][slot]["models"]
         .as_array()

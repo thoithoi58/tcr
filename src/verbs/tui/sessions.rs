@@ -226,16 +226,20 @@ pub(super) fn render_sessions(
                         }
                         // 2 + 14 + 4 + 6 = 26 cells, inside the 28-cell column. The mark is a
                         // secondary fact, so it drops the header's bold.
-                        (Provider::Codex, true) => Cell::from(Line::from(vec![
+                        (Provider::Codex | Provider::Kiro, true) => Cell::from(Line::from(vec![
                             Span::raw(format!("▾ {} · {count}", cut_name(&name, 14))),
                             Span::styled(
-                                " codex",
+                                if matches!(provider, Provider::Kiro) {
+                                    " kiro"
+                                } else {
+                                    " codex"
+                                },
                                 Style::default()
                                     .add_modifier(Modifier::DIM)
                                     .remove_modifier(Modifier::BOLD),
                             ),
                         ])),
-                        (Provider::Codex, false) => {
+                        (Provider::Codex | Provider::Kiro, false) => {
                             Cell::from(format!("▾ {} · {count}", cut_name(&name, 20)))
                         }
                     },
@@ -263,7 +267,7 @@ pub(super) fn render_sessions(
                         // 4 + 10 + 2 + 10 = 26, inside the 28-cell column.
                         let account = match provider {
                             Provider::Anthropic => truncate(&account, 10),
-                            Provider::Codex => cut_name(&account, 10),
+                            Provider::Codex | Provider::Kiro => cut_name(&account, 10),
                         };
                         spans.push(Span::styled(
                             format!(" →{account}"),
@@ -315,7 +319,7 @@ pub(super) fn render_log(
         .map(|entry| {
             let path = match entry.provider {
                 Provider::Anthropic => entry.path.clone(),
-                Provider::Codex => codex_log_path(&entry.path),
+                Provider::Codex | Provider::Kiro => codex_log_path(&entry.path),
             };
             Line::from(vec![
                 Span::styled(

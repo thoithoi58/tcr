@@ -114,7 +114,7 @@ pub(super) struct DrawnRow {
 pub(super) fn display_order_of(providers: &[Provider]) -> Vec<usize> {
     let section = |provider: Provider| match provider {
         Provider::Anthropic => 0,
-        Provider::Codex => 1,
+        Provider::Codex | Provider::Kiro => 1,
     };
     let mut order: Vec<usize> = (0..providers.len()).collect();
     // Stable, so each section keeps rotation order.

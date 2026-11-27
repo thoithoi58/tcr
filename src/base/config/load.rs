@@ -149,6 +149,7 @@ fn unusable_account(
             .unwrap_or_default();
         let (default_host, own_host) = match provider {
             crate::base::provider::Provider::Anthropic => (anthropic_api_host(), own_upstream_host),
+            crate::base::provider::Provider::Kiro => (None, None), // Kiro rows take no upstream override
             crate::base::provider::Provider::Codex => {
                 (codex_default_host(), own_codex_upstream_host)
             }
@@ -401,6 +402,11 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
                         account = %name,
                         upstream = %upstream,
                         "Account \"{name}\" names a non-Anthropic upstream ({upstream}); tcr would send its key to its own upstream instead, skipping"
+                    ),
+                    crate::base::provider::Provider::Kiro => tracing::warn!(
+                        account = %name,
+                        upstream = %upstream,
+                        "Kiro account \"{name}\" names an upstream override; Kiro rows take none"
                     ),
                     crate::base::provider::Provider::Codex => tracing::warn!(
                         account = %name,

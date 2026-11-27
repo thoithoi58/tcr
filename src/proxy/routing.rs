@@ -113,7 +113,7 @@ pub struct ModelRouting {
 const fn inference_path(provider: Provider) -> &'static str {
     match provider {
         Provider::Anthropic => "/v1/messages",
-        Provider::Codex => crate::base::provider::CODEX_RESPONSES_PATH,
+        Provider::Codex | Provider::Kiro => crate::base::provider::CODEX_RESPONSES_PATH,
     }
 }
 
@@ -163,7 +163,8 @@ fn provider_routing(
         last_error,
         models,
         reset_credits_available: match provider {
-            Provider::Anthropic => None,
+            // Kiro has no banked resets (wired in a later task).
+            Provider::Anthropic | Provider::Kiro => None,
             Provider::Codex => reset_credits_total(&manager.snapshot(now).accounts),
         },
     })
@@ -210,7 +211,7 @@ fn catalogue(provider: Provider, seen: &BTreeSet<String>) -> Vec<(String, Vec<St
                 (!ids.is_empty()).then(|| (family.to_owned(), ids))
             })
             .collect(),
-        Provider::Codex => seen
+        Provider::Codex | Provider::Kiro => seen
             .iter()
             .map(|id| (id.clone(), vec![id.clone()]))
             .collect(),
@@ -238,7 +239,9 @@ fn model_routing(
     }
     let gates = match provider {
         Provider::Anthropic => crate::records::stats::describe_gates(&found.gated),
-        Provider::Codex => crate::records::stats::describe_codex_gates(&found.gated),
+        Provider::Codex | Provider::Kiro => {
+            crate::records::stats::describe_codex_gates(&found.gated)
+        }
     };
     let frees_at = match found.free_at {
         Some(at) => Some(utc(at)?),

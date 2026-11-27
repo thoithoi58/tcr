@@ -161,7 +161,7 @@ pub(super) fn priority_message(
     let plain = || format!("Set priority of '{name}' to {value}.");
     match provider {
         Provider::Anthropic => plain(),
-        Provider::Codex => match arg {
+        Provider::Codex | Provider::Kiro => match arg {
             PriorityArg::First => {
                 crate::verbs::provider_guard::codex_priority_line(name, value, true)
             }
@@ -356,7 +356,7 @@ pub(super) fn write_control_account(
     if let Some(account) = &target {
         match account.provider {
             Provider::Anthropic => {}
-            Provider::Codex => bail!(
+            Provider::Codex | Provider::Kiro => bail!(
                 "{} Nothing was changed.",
                 crate::manager::codex_control_refusal(&account.name)
             ),

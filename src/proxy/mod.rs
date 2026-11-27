@@ -861,7 +861,7 @@ fn stable_session_key(
     // one conversation, and one key shared by N sessions must not collapse them onto one
     // account, the same reason `metadata.user_id` outranks it on loopback.
     match Provider::of_path(path) {
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             if let Some(sid) = codex_session_id(headers) {
                 return Some((stable_hash("sid:", sid), SessionKind::Stable));
             }
@@ -1413,7 +1413,7 @@ fn host_path_disagreement(host: &str, path: &str, path_provider: Provider) -> St
     const fn kind(provider: Provider) -> &'static str {
         match provider {
             Provider::Anthropic => "an Anthropic",
-            Provider::Codex => "a Codex",
+            Provider::Codex | Provider::Kiro => "a Codex",
         }
     }
     match intercepted_host_provider(host) {
@@ -1532,7 +1532,7 @@ fn relay_mode(method: &Method, path: &str, client_bearer: bool) -> Option<RelayM
         // plugins) retain the client's identity.
         || match provider {
             Provider::Anthropic => false,
-            Provider::Codex => !provider.is_inference_path(path),
+            Provider::Codex | Provider::Kiro => !provider.is_inference_path(path),
         }
     {
         return Some(RelayMode::ClientCredential);
@@ -3706,7 +3706,7 @@ async fn handle_request(
     };
     let codex_passthrough = match path_provider {
         Provider::Anthropic => codex_tunnel,
-        Provider::Codex => false,
+        Provider::Codex | Provider::Kiro => false,
     };
     // And the query on its own, for the one consumer that needs the two apart:
     // a request handed to a fallback provider is rebuilt on another Mac, and it
@@ -3888,7 +3888,7 @@ async fn handle_request(
             );
             return upgrade_required_response();
         }
-        Provider::Codex | Provider::Anthropic => {}
+        Provider::Codex | Provider::Anthropic | Provider::Kiro => {}
     }
 
     // 1d. Rotation-bypassing relays. A request bound to the CLIENT's identity
@@ -3922,7 +3922,7 @@ async fn handle_request(
                 return refusal;
             }
         }
-        Provider::Codex => {}
+        Provider::Codex | Provider::Kiro => {}
     }
     //     A Codex request that names a workspace routing of its own
     //     ([`names_codex_routing`]) is relayed too, whatever its path, inference
@@ -3939,7 +3939,7 @@ async fn handle_request(
         Some(mode) => Some(mode),
         None => match provider {
             Provider::Anthropic => None,
-            Provider::Codex => {
+            Provider::Codex | Provider::Kiro => {
                 if names_codex_routing(&req_headers) {
                     manager.note_codex_unpooled(crate::now_ms());
                     Some(RelayMode::ClientCredential)
@@ -4032,7 +4032,7 @@ async fn handle_request(
     // already pins on. Its body is usually zstd, so the peek above read nothing from it, and
     // the header is the one place a Codex turn says which session it belongs to.
     let wire_session_id = match provider {
-        Provider::Codex => codex_session_id(&req_headers).map(str::to_string),
+        Provider::Codex | Provider::Kiro => codex_session_id(&req_headers).map(str::to_string),
         Provider::Anthropic => wire_session_id,
     };
     // Whether THIS request targets a Fable model — the same classification
@@ -4751,7 +4751,7 @@ async fn handle_request(
         // saved before the two were split (`Manager::codex_account_id`).
         let upstream_headers = match provider {
             Provider::Anthropic => build_upstream_headers(&req_headers, &token),
-            Provider::Codex => {
+            Provider::Codex | Provider::Kiro => {
                 let id = manager.codex_account_id(idx);
                 build_codex_upstream_headers(&req_headers, &token, id.as_deref())
             }
@@ -4775,7 +4775,7 @@ async fn handle_request(
                     Some(uuid) if uuid.len() == 36 => request.for_account(&uuid),
                     _ => body_bytes.clone(),
                 },
-                Provider::Codex => body_bytes.clone(),
+                Provider::Codex | Provider::Kiro => body_bytes.clone(),
             });
         // **The exit lock, before the direct attempt and not inside its failure
         // arm.** An account the operator locked to one Mac leaves from that Mac
@@ -5177,10 +5177,12 @@ async fn handle_request(
             let up_headers = resp.headers().clone();
             let rejections = quota_rejections(&up_headers);
             match provider {
-                Provider::Codex if status == StatusCode::TOO_MANY_REQUESTS => {}
+                Provider::Codex | Provider::Kiro if status == StatusCode::TOO_MANY_REQUESTS => {}
                 Provider::Codex | Provider::Anthropic => {
                     manager.update_quota_serving(&in_flight, &up_headers, status.as_u16());
                 }
+                // Kiro carries no quota headers (wired in a later task).
+                Provider::Kiro => {}
             }
             // Any non-429 is live proof a rate-limit hold no longer binds.
             if status.as_u16() != 429 {
@@ -5290,7 +5292,7 @@ async fn handle_request(
                 // the ordinary response cap rather than the smaller diagnostic-only cap.
                 let body_cap = match provider {
                     Provider::Anthropic => RATE_LIMIT_BODY_CAP,
-                    Provider::Codex => MAX_BODY_BYTES,
+                    Provider::Codex | Provider::Kiro => MAX_BODY_BYTES,
                 };
                 let body = if let Ok(Ok(body)) = tokio::time::timeout(
                     Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
@@ -5309,7 +5311,7 @@ async fn handle_request(
                     None
                 };
                 match provider {
-                    Provider::Codex => {
+                    Provider::Codex | Provider::Kiro => {
                         if body.is_none() {
                             let hold = NO_GUIDANCE_HOLD_SECS
                                 + i64::from(now.nanosecond()) % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
@@ -5437,7 +5439,7 @@ async fn handle_request(
                         // request, logs the body (`log_upstream_error_body`) and forwards it
                         // verbatim, the same path a 400 or a spent 529 takes.
                     }
-                    Provider::Anthropic | Provider::Codex => {
+                    Provider::Anthropic | Provider::Codex | Provider::Kiro => {
                         // Read the bounded body before deciding whether Codex refused quota. Some
                         // quota errors carry no reached-type header at all.
                         let refusal_body = if let Ok(Ok(body)) = tokio::time::timeout(
@@ -5460,7 +5462,7 @@ async fn handle_request(
                         // windows, then retry-after, then the short default. Plain rate limits keep
                         // their retry-after even when a response also carries window readings.
                         match provider {
-                            Provider::Codex => {
+                            Provider::Codex | Provider::Kiro => {
                                 let clock = OffsetDateTime::now_utc();
                                 let refusal = crate::records::quota::CodexQuotaRefusal::parse(
                                     &up_headers,
@@ -5710,7 +5712,7 @@ async fn handle_request(
                 status: status.as_u16(),
                 // The provider this request was routed on, decided once from its path.
                 wire: match provider {
-                    Provider::Codex => WireFold::Codex { path: &path },
+                    Provider::Codex | Provider::Kiro => WireFold::Codex { path: &path },
                     Provider::Anthropic => WireFold::Anthropic {
                         model: request_model.clone(),
                         tool_uses: &wire_tool_uses,
@@ -6085,7 +6087,7 @@ async fn handle_request(
         };
         timing.mark_body_buffered();
         match provider {
-            Provider::Codex => {
+            Provider::Codex | Provider::Kiro => {
                 if status == StatusCode::BAD_REQUEST
                     && let Some(detail) = codex_model_refusal_detail(&bytes)
                 {
@@ -7332,7 +7334,7 @@ fn parse_non_streamed_response(bytes: &[u8], provider: Provider) -> NonStreamedR
             response_tool_uses_from_value(&value),
             response_bound_tokens_from_value(&value),
         ),
-        Provider::Codex => (Vec::new(), Vec::new()),
+        Provider::Codex | Provider::Kiro => (Vec::new(), Vec::new()),
     };
     NonStreamedResponse {
         usage: parsed.usage,
@@ -7384,7 +7386,7 @@ fn usage_from_value(value: &Value, provider: Provider) -> JsonParse {
         };
     };
     match provider {
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             return JsonParse {
                 usage: codex_parsed_usage(usage),
                 model,
@@ -7696,7 +7698,7 @@ where
         }
         saw_any_event = true;
         match provider {
-            Provider::Codex => {
+            Provider::Codex | Provider::Kiro => {
                 let Ok(value) = serde_json::from_str::<Value>(&event.data) else {
                     continue;
                 };
@@ -7954,11 +7956,11 @@ where
     let saw_turn_end = saw_message_stop || saw_codex_end;
     let confirmed_turn = match provider {
         Provider::Anthropic => saw_message_start,
-        Provider::Codex => true,
+        Provider::Codex | Provider::Kiro => true,
     };
     let expects_turn_end = match provider {
         Provider::Anthropic => true,
-        Provider::Codex => path == crate::base::provider::CODEX_RESPONSES_PATH,
+        Provider::Codex | Provider::Kiro => path == crate::base::provider::CODEX_RESPONSES_PATH,
     };
     if expects_turn_end
         && !saw_turn_end
@@ -8371,7 +8373,7 @@ fn exhausted_response(
                 None,
             );
         }
-        Provider::Codex | Provider::Anthropic => {}
+        Provider::Codex | Provider::Anthropic | Provider::Kiro => {}
     }
     // Bound history is the narrowest scope there is — one account — so it wins over a group.
     let hint = match bound_to {
@@ -8381,7 +8383,7 @@ fn exhausted_response(
     let retry_after = hint.retry_after;
     let advertised_retry_after = advertised_retry_after(&hint);
     match provider {
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             let usage_limit = codex_limit_is_quota(&hint);
             tracing::warn!(
                 provider = provider.as_str(),
@@ -8796,7 +8798,7 @@ fn credential_refused_response(
     refused: &[(usize, Option<String>)],
 ) -> Response {
     match provider {
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             return codex_credential_refused_response(refused);
         }
         Provider::Anthropic => {}

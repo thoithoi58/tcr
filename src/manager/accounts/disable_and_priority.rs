@@ -114,13 +114,15 @@ impl DisablePersist {
     ) -> Option<&'static str> {
         match provider {
             crate::base::provider::Provider::Anthropic => self.warning(disabled),
-            crate::base::provider::Provider::Codex => match self {
-                Self::Ambiguous => Some(
-                    "NOT SAVED: two config entries share this Codex login — remove the duplicate \
+            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+                match self {
+                    Self::Ambiguous => Some(
+                        "NOT SAVED: two config entries share this Codex login — remove the duplicate \
                      (tcr remove <name>), or re-import it with --name",
-                ),
-                _ => self.warning(disabled),
-            },
+                    ),
+                    _ => self.warning(disabled),
+                }
+            }
         }
     }
 }

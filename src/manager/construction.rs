@@ -108,7 +108,7 @@ impl Manager {
         let control_idx = control_idx.filter(|&idx| {
             accounts.get(idx).is_none_or(|account| match account.provider {
                 crate::base::provider::Provider::Anthropic => true,
-                crate::base::provider::Provider::Codex => {
+                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
                     tracing::warn!(
                         account = %account.name,
                         "controlAccount names a Codex account; {CODEX_HAS_NO_CONTROL_ACCOUNT}, ignoring it"

@@ -162,7 +162,8 @@ impl Manager {
                 return None;
             }
             match account.provider {
-                crate::base::provider::Provider::Anthropic => return None,
+                crate::base::provider::Provider::Anthropic
+                | crate::base::provider::Provider::Kiro => return None,
                 crate::base::provider::Provider::Codex => {}
             }
             (
@@ -350,7 +351,9 @@ impl Manager {
         };
 
         let imported_home = match provider {
-            crate::base::provider::Provider::Anthropic => None,
+            crate::base::provider::Provider::Anthropic | crate::base::provider::Provider::Kiro => {
+                None
+            }
             crate::base::provider::Provider::Codex => codex_home.map(PathBuf::from),
         };
         let file_before = match imported_home.as_deref() {
@@ -553,7 +556,8 @@ impl Manager {
                     // rejection named one, else the status it came back with. An Anthropic row
                     // keeps none, so its wire row gains no key.
                     match a.provider {
-                        crate::base::provider::Provider::Anthropic => {}
+                        crate::base::provider::Provider::Anthropic
+                        | crate::base::provider::Provider::Kiro => {}
                         crate::base::provider::Provider::Codex => {
                             a.pending_codex_writeback = None;
                             a.login_error =
@@ -562,7 +566,8 @@ impl Manager {
                     }
                 }
                 match provider {
-                    crate::base::provider::Provider::Anthropic => {}
+                    crate::base::provider::Provider::Anthropic
+                    | crate::base::provider::Provider::Kiro => {}
                     crate::base::provider::Provider::Codex => {
                         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
                             tokio::task::spawn_blocking(move || {

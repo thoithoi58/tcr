@@ -309,7 +309,8 @@ impl Manager {
                     // many unpriced requests as requests, the rule TcrBar draws no dollars by.
                     unpriced_requests: match s.provider {
                         crate::base::provider::Provider::Anthropic => 0,
-                        crate::base::provider::Provider::Codex => {
+                        crate::base::provider::Provider::Codex
+                        | crate::base::provider::Provider::Kiro => {
                             unpriced.max(s.requests.saturating_sub(priced))
                         }
                     },

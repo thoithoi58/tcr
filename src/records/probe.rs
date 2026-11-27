@@ -428,7 +428,7 @@ impl UsageProber for LiveUsageProber {
                     async move { fetch_usage_at(&client, &credential.access_token, &url).await },
                 )
             }
-            crate::base::provider::Provider::Codex => {
+            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
                 let base = self.codex_base.clone();
                 Box::pin(async move {
                     crate::records::codex_probe::fetch_usage(

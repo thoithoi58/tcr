@@ -568,7 +568,7 @@ async fn the_add_route_names_its_providers_on_every_stamped_answer() {
         );
         assert_eq!(
             headers.get(PROVIDERS_HEADER).and_then(|v| v.to_str().ok()),
-            Some("anthropic,codex"),
+            Some("anthropic,codex,kiro"),
             "{label}: the providers ride on the stamped answer"
         );
     };

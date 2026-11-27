@@ -169,7 +169,7 @@ impl Tally {
         // A refused pool is an access problem, not a rate-limit retry. Keep that status
         // throughout the short revalidation hold, even near its end.
         match provider {
-            Provider::Codex => {
+            Provider::Codex | Provider::Kiro => {
                 if manager.codex_pool_is_refused(now, bound_to, strict_group) {
                     manager
                         .note_codex_refusal(CodexRefusalKind::CredentialRefused, crate::now_ms());

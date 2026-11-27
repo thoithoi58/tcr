@@ -303,6 +303,12 @@ pub(crate) async fn import_codex_login_as(
                     }
                     .into());
                 }
+                crate::base::provider::Provider::Kiro => {
+                    return Err(anyhow::anyhow!(
+                        "'{}' is a Kiro account, not a Codex one.",
+                        row.name
+                    ));
+                }
                 crate::base::provider::Provider::Codex => codex_login_is_row(row, &login),
             },
             None => login.email.as_deref() == Some(wanted),

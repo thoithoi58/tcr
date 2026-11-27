@@ -324,6 +324,12 @@ impl TokenRefresher for LiveRefresher {
                     refresh_access_token_at(&client, &refresh_token, &endpoint).await
                 })
             }
+            crate::base::provider::Provider::Kiro => Box::pin(async {
+                // Kiro refresh is wired in a later task; never send its token to Codex's endpoint.
+                Err(OAuthError::Transient(
+                    "Kiro token refresh is not wired yet".to_string(),
+                ))
+            }),
             crate::base::provider::Provider::Codex => {
                 let endpoint = self.codex_endpoint.clone();
                 Box::pin(async move {
@@ -363,6 +369,7 @@ impl TokenRefresher for NoRefresh {
         let message = match provider {
             crate::base::provider::Provider::Anthropic => NO_REFRESH_MESSAGE,
             crate::base::provider::Provider::Codex => NO_REFRESH_CODEX_MESSAGE,
+            crate::base::provider::Provider::Kiro => "Kiro token refresh is not wired yet",
         };
         Box::pin(async move { Err(OAuthError::Transient(message.to_string())) })
     }

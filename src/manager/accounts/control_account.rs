@@ -285,7 +285,8 @@ impl Manager {
                 // provider decides this too instead of inheriting an answer.
                 crate::base::identity::Match::One(idx) => match accounts[idx].provider {
                     crate::base::provider::Provider::Anthropic => (idx, accounts[idx].name.clone()),
-                    crate::base::provider::Provider::Codex => {
+                    crate::base::provider::Provider::Codex
+                    | crate::base::provider::Provider::Kiro => {
                         return SetControlOutcome::CodexAccount(accounts[idx].name.clone());
                     }
                 },

@@ -159,9 +159,9 @@ impl Manager {
     ) -> ExhaustionHint {
         let now_ms = odt_to_ms(now);
         let codex_candidates = match provider.or_else(|| only.and_then(|idx| self.provider(idx))) {
-            Some(crate::base::provider::Provider::Codex) => {
-                Some(self.codex_candidate_indices(only, group))
-            }
+            Some(
+                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro,
+            ) => Some(self.codex_candidate_indices(only, group)),
             Some(crate::base::provider::Provider::Anthropic) | None => None,
         };
         let groups = self.groups();
@@ -200,7 +200,8 @@ impl Manager {
             if reason == GateReason::Rejected {
                 match account.provider {
                     crate::base::provider::Provider::Anthropic => {}
-                    crate::base::provider::Provider::Codex => {
+                    crate::base::provider::Provider::Codex
+                    | crate::base::provider::Provider::Kiro => {
                         if let Some(at) = Self::rejected_codex_free_at_ms(account, threshold, now) {
                             rejected_codex_soonest =
                                 Some(rejected_codex_soonest.map_or(at, |best| best.min(at)));
@@ -375,7 +376,7 @@ impl Manager {
     ) -> (GateReason, Option<OffsetDateTime>) {
         match account.provider {
             crate::base::provider::Provider::Anthropic => return (gate, free_at),
-            crate::base::provider::Provider::Codex => {}
+            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {}
         }
         if gate != GateReason::Rejected {
             return (gate, free_at);

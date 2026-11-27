@@ -535,7 +535,7 @@ pub const REBUILD_FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_
 fn holds_codex(accounts: &[LedgerAccount]) -> bool {
     accounts.iter().any(|a| match a.provider {
         Provider::Anthropic => false,
-        Provider::Codex => true,
+        Provider::Codex | Provider::Kiro => true,
     })
 }
 
@@ -871,7 +871,7 @@ impl UsageTracker {
             // never holds more than a week.
             match record.provider {
                 Provider::Anthropic => {}
-                Provider::Codex => {
+                Provider::Codex | Provider::Kiro => {
                     account.week.entry(minute).or_default().add(&totals);
                     let newest = account
                         .week

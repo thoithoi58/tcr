@@ -443,7 +443,9 @@ impl AccountSnapshot {
                 self.seat_tier.as_deref(),
                 self.plan_display_name.as_deref(),
             ),
-            Provider::Codex => tcr_status_wire::codex_plan_label(self.organization_type.as_deref()),
+            Provider::Codex | Provider::Kiro => {
+                tcr_status_wire::codex_plan_label(self.organization_type.as_deref())
+            }
         }
     }
 
@@ -459,7 +461,7 @@ impl AccountSnapshot {
     pub fn relogin_why(&self, home: Option<&Path>) -> Option<String> {
         match self.provider {
             Provider::Anthropic => return None,
-            Provider::Codex => {}
+            Provider::Codex | Provider::Kiro => {}
         }
         let code = self.codex.login_error.as_deref()?;
         Some(match code {
@@ -556,7 +558,7 @@ impl CurrentByProvider {
     pub const fn get(&self, provider: Provider) -> Option<usize> {
         match provider {
             Provider::Anthropic => self.anthropic,
-            Provider::Codex => self.codex,
+            Provider::Codex | Provider::Kiro => self.codex,
         }
     }
 
@@ -564,7 +566,7 @@ impl CurrentByProvider {
     pub const fn set(&mut self, provider: Provider, idx: usize) {
         match provider {
             Provider::Anthropic => self.anthropic = Some(idx),
-            Provider::Codex => self.codex = Some(idx),
+            Provider::Codex | Provider::Kiro => self.codex = Some(idx),
         }
     }
 }

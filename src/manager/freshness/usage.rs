@@ -157,6 +157,7 @@ impl Manager {
                         crate::base::provider::Provider::Anthropic => {
                             account.quota.update_from_headers_at(headers, now)
                         }
+                        crate::base::provider::Provider::Kiro => false,
                         crate::base::provider::Provider::Codex => account
                             .quota
                             .update_from_codex_refusal_at(headers, status, refusal, now),
@@ -533,7 +534,8 @@ impl Manager {
             match accounts.get_mut(idx) {
                 Some(account) => {
                     let was_codex_refused = match account.provider {
-                        crate::base::provider::Provider::Anthropic => false,
+                        crate::base::provider::Provider::Anthropic
+                        | crate::base::provider::Provider::Kiro => false,
                         crate::base::provider::Provider::Codex => {
                             account.quota.status.as_deref() == Some("rejected")
                         }

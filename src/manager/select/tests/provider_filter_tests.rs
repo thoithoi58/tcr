@@ -107,7 +107,7 @@ fn supported_peer_exit_settings_keep_their_selection_behavior() {
         }]));
         let path = match provider {
             Provider::Anthropic => ANTHROPIC_PATH,
-            Provider::Codex => CODEX_PATH,
+            Provider::Codex | Provider::Kiro => CODEX_PATH,
         };
         assert_eq!(
             manager.select(
@@ -483,7 +483,7 @@ async fn provider_isolation_fleet_throttle_does_not_pace_the_other_upstream() {
         let manager = live_manager(config);
         let first_idx = match first {
             Provider::Anthropic => 0,
-            Provider::Codex => 1,
+            Provider::Codex | Provider::Kiro => 1,
         };
         let (second_idx, paths) = send_on_one_provider_then_the_other(
             &manager,

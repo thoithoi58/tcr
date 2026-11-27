@@ -468,7 +468,8 @@ impl Config {
             };
             object.extend(fields);
             match fresh.provider {
-                crate::base::provider::Provider::Anthropic => {}
+                crate::base::provider::Provider::Anthropic
+                | crate::base::provider::Provider::Kiro => {}
                 crate::base::provider::Provider::Codex => {
                     let key = CODEX_SYNC_PENDING_KEY;
                     match fresh.extra.get(key) {

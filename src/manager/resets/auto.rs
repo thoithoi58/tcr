@@ -108,6 +108,7 @@ pub fn due_in(
             first.retain(|due| inside(due.ends_at_ms, now_ms));
             first
         }
+        Provider::Kiro => Vec::new(), // Kiro has no banked resets (wired in a later task)
         Provider::Codex => codex
             .and_then(|credits| credits.earliest_expiry_ms)
             .filter(|&ends_at_ms| inside(ends_at_ms, now_ms))
@@ -215,6 +216,7 @@ impl Manager {
                         Err(error) => error.into(),
                     }
                 }
+                Provider::Kiro => AutoResetOutcome::Failed, // no Kiro resets
                 Provider::Codex => match self.reset_codex_at(target, &key).await {
                     Ok(response) => response.outcome.into(),
                     Err(_) => AutoResetOutcome::Failed,

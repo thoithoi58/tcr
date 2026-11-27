@@ -116,7 +116,9 @@ pub(super) const fn accounts_layout(width: u16) -> AccountsLayout {
 fn account_name_cell(marker: &str, account: &AccountSnapshot) -> Cell<'static> {
     let (name, plan) = match account.provider {
         Provider::Anthropic => (account.name.clone(), account.plan_label()),
-        Provider::Codex => codex_name_cell(&account.name, short_plan(account).as_deref()),
+        Provider::Codex | Provider::Kiro => {
+            codex_name_cell(&account.name, short_plan(account).as_deref())
+        }
     };
     let text = format!("{marker}{name}");
     match plan {
@@ -189,7 +191,7 @@ fn fit_name(name: &str, room: usize) -> Option<String> {
 fn plan_lacks(account: &AccountSnapshot, window: &str) -> bool {
     match account.provider {
         Provider::Anthropic => false,
-        Provider::Codex => account
+        Provider::Codex | Provider::Kiro => account
             .codex
             .quota_windows
             .as_ref()
@@ -289,7 +291,7 @@ pub(super) fn render_accounts_with(
         .iter()
         .position(|&pos| match snapshot.accounts[pos].provider {
             Provider::Anthropic => false,
-            Provider::Codex => true,
+            Provider::Codex | Provider::Kiro => true,
         })
         .unwrap_or(order.len());
     let (claude, codex) = order.split_at(first_codex);
@@ -332,7 +334,7 @@ pub(super) fn render_accounts_with(
         codex.len() as u16,
         under_cursor.is_some_and(|account| match account.provider {
             Provider::Anthropic => false,
-            Provider::Codex => true,
+            Provider::Codex | Provider::Kiro => true,
         }),
     );
     // The Claude section takes its title, the header and its rows; the Codex section takes
@@ -407,7 +409,7 @@ fn relogin_hint(
 ) -> Option<Line<'static>> {
     match account.provider {
         Provider::Anthropic => return None,
-        Provider::Codex => {}
+        Provider::Codex | Provider::Kiro => {}
     }
     if account.gate != GateReason::Login {
         return None;
@@ -632,7 +634,7 @@ fn account_row(
                 // `FABLE-7D` when it parks Fable. `—` until first learned.
                 match account.provider {
                     Provider::Anthropic => Cell::from(bar(account.seven_day_oi)),
-                    Provider::Codex => Cell::from(""),
+                    Provider::Codex | Provider::Kiro => Cell::from(""),
                 },
                 reqs,
                 input,
@@ -674,7 +676,7 @@ fn account_row(
             },
             match account.provider {
                 Provider::Anthropic => Cell::from(pct(account.seven_day_oi)),
-                Provider::Codex => Cell::from(""),
+                Provider::Codex | Provider::Kiro => Cell::from(""),
             },
             reqs,
             input,

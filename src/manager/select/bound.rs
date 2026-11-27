@@ -94,7 +94,7 @@ impl Manager {
             .provider;
         let unsupported_exit = match provider {
             crate::base::provider::Provider::Anthropic => false,
-            crate::base::provider::Provider::Codex => {
+            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
                 self.codex_accounts_with_unsupported_exit().contains(&idx)
             }
         };

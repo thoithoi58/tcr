@@ -166,6 +166,8 @@ impl ServedTurn {
         let session_id = self.wire_session_id.as_deref();
         match self.provider {
             Provider::Codex => manager.record_codex_wire_session_usage(session_id, &record),
+            // Kiro wire sessions are wired in a later task.
+            Provider::Kiro => {}
             Provider::Anthropic => manager.record_wire_session_usage(session_id, &record),
         }
         manager.record_usage(self.idx, record);

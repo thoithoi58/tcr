@@ -44,7 +44,7 @@ pub fn provider_guard(row: &Account, verb: ClaudeOnlyVerb) -> Result<(), String>
     let name = &row.name;
     match row.provider {
         Provider::Anthropic => Ok(()),
-        Provider::Codex => Err(match verb {
+        Provider::Codex | Provider::Kiro => Err(match verb {
             ClaudeOnlyVerb::Mint => format!(
                 "'{name}' is a Codex account, and only a Claude account can mint a long-lived \
                  token. Nothing was changed."

@@ -118,7 +118,7 @@ impl ClientError {
             (Provider::Anthropic, false) => {
                 quiet_error_response(self.status, kind, &self.message, self.retry_after)
             }
-            (Provider::Codex, warn) => {
+            (Provider::Codex | Provider::Kiro, warn) => {
                 if warn {
                     warn_refusal(self.status, kind, &self.message);
                 }

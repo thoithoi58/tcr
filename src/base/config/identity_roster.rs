@@ -82,6 +82,7 @@ impl Config {
             account.expires_at = Some(expires_at_ms);
             match probe.provider {
                 crate::base::provider::Provider::Anthropic => {}
+                crate::base::provider::Provider::Kiro => {}
                 crate::base::provider::Provider::Codex => match sync_pending {
                     Some(value) => {
                         account

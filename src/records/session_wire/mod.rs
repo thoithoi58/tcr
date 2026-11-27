@@ -1328,7 +1328,9 @@ impl WireSessionTracker {
         tally.output += record.output;
         match entry.provider {
             crate::base::provider::Provider::Anthropic => {}
-            crate::base::provider::Provider::Codex => tally.requests += 1,
+            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+                tally.requests += 1;
+            }
         }
     }
 

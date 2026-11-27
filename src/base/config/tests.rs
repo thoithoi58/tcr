@@ -409,6 +409,33 @@ fn account_provider_defaults_to_anthropic_and_reads_codex() {
     assert_eq!(config.codex_upstream, "https://chatgpt.com");
 }
 
+/// A Kiro row is written at 3, and a build with Kiro loads a row at 3 (and refuses 4), for the
+/// same reason a Codex row sits at 2: an older build must not serve it as a Claude account.
+#[test]
+fn kiro_row_at_credential_version_3_loads() {
+    use crate::base::provider::Provider;
+    assert_eq!(
+        credential_version::credential_version_for(Provider::Kiro),
+        3
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tcr.json");
+    let row = |version: u64| {
+        format!(
+            r#"{{ "accounts": [ {{ "name": "alice@example.com", "provider": "kiro",
+                "accessToken": "kiro-access-1", "credentialVersion": {version} }} ] }}"#
+        )
+    };
+    fs::write(&path, row(3)).unwrap();
+    let config = load(&path).expect("a Kiro row at 3 loads");
+    assert_eq!(config.accounts[0].provider, Provider::Kiro);
+    fs::write(&path, row(4)).unwrap();
+    assert!(
+        load(&path).is_err(),
+        "a version above the provider's is refused"
+    );
+}
+
 /// An upgraded Anthropic-only file gains neither a `provider` key on its row
 /// nor a top-level `codexUpstream`, whether it is saved back through
 /// `save_account`'s in-place update or through `save_settings`, the

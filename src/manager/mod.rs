@@ -419,7 +419,9 @@ impl std::fmt::Debug for PendingCodexWriteback {
 impl PendingCodexWriteback {
     pub(in crate::manager) fn from_config(account: &config::Account) -> Option<Self> {
         match account.provider {
-            crate::base::provider::Provider::Anthropic => return None,
+            crate::base::provider::Provider::Anthropic | crate::base::provider::Provider::Kiro => {
+                return None;
+            }
             crate::base::provider::Provider::Codex => {}
         }
         account.codex_home.as_ref()?;
@@ -974,6 +976,8 @@ impl Manager {
         match provider {
             crate::base::provider::Provider::Anthropic => &self.upstream,
             crate::base::provider::Provider::Codex => &self.codex_upstream,
+            // Kiro hosts are per-region and chosen per request (wired in a later task); no upstream here.
+            crate::base::provider::Provider::Kiro => "",
         }
     }
 

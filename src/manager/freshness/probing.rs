@@ -384,6 +384,7 @@ impl Manager {
         let provider = self.provider(idx)?;
         let account_id = match provider {
             crate::base::provider::Provider::Anthropic => self.account_uuid(idx),
+            crate::base::provider::Provider::Kiro => None,
             crate::base::provider::Provider::Codex => self.codex_account_id(idx),
         };
         Some(crate::records::probe::ProbeCredential {
@@ -436,7 +437,10 @@ impl Manager {
         // asking it would only hand a Codex bearer to the wrong provider.
         match self.provider(idx) {
             Some(crate::base::provider::Provider::Anthropic) => {}
-            Some(crate::base::provider::Provider::Codex) | None => return,
+            Some(
+                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro,
+            )
+            | None => return,
         }
         let (already_known, token) = {
             let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
@@ -547,7 +551,8 @@ impl Manager {
                 return;
             };
             match account.provider {
-                crate::base::provider::Provider::Anthropic => return,
+                crate::base::provider::Provider::Anthropic
+                | crate::base::provider::Provider::Kiro => return,
                 crate::base::provider::Provider::Codex => {}
             }
             if account.organization_type.as_deref() == Some(plan_type) {
@@ -656,7 +661,7 @@ mod tests {
         ) -> crate::records::probe::ProbeFuture {
             let codex = match credential.provider {
                 crate::base::provider::Provider::Anthropic => None,
-                crate::base::provider::Provider::Codex => {
+                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
                     Some(crate::records::codex_probe::CodexProbeFacts {
                         plan_type: Some("pro".into()),
                         ..Default::default()
@@ -703,7 +708,7 @@ mod tests {
         });
         let expected_plan = match provider {
             crate::base::provider::Provider::Anthropic => "claude_team",
-            crate::base::provider::Provider::Codex => {
+            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
                 account["organizationType"] = serde_json::json!("plus");
                 account["accountUuid"] = serde_json::json!("11111111-1111-4111-8111-111111111111");
                 "pro"

@@ -108,7 +108,7 @@ pub(super) fn quota_cell(state: QuotaState) -> (&'static str, Style) {
 pub(super) fn gate_chip(account: &AccountSnapshot, now: OffsetDateTime) -> (String, Style) {
     match account.provider {
         Provider::Anthropic => {}
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             if let Some(chip) = codex_gate_chip(account, now) {
                 return chip;
             }

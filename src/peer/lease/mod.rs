@@ -543,7 +543,8 @@ pub fn lent_to(
                 // whatever the scope says. See this function's doc.
                 match provider {
                     crate::base::provider::Provider::Anthropic => {}
-                    crate::base::provider::Provider::Codex => continue,
+                    crate::base::provider::Provider::Codex
+                    | crate::base::provider::Provider::Kiro => continue,
                 }
                 // The sanitized label decides membership, the name is the key.
                 // See this function's doc. `unwrap_or_default` gives the

@@ -140,8 +140,8 @@ impl ErrorLog {
 /// the model ids served. The `Manager` holds it; nothing in selection reads it.
 #[derive(Debug, Default)]
 pub struct Observations {
-    errors: [ErrorLog; 2],
-    models: [BTreeSet<String>; 2],
+    errors: [ErrorLog; 3],
+    models: [BTreeSet<String>; 3],
 }
 
 impl Observations {
@@ -172,6 +172,7 @@ const fn slot(provider: Provider) -> usize {
     match provider {
         Provider::Anthropic => 0,
         Provider::Codex => 1,
+        Provider::Kiro => 2,
     }
 }
 

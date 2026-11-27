@@ -92,7 +92,7 @@ impl Agg {
             }
             None => match usage::line_provider(line) {
                 Provider::Anthropic => {}
-                Provider::Codex => self.unpriced += 1,
+                Provider::Codex | Provider::Kiro => self.unpriced += 1,
             },
         }
     }

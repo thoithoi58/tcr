@@ -393,7 +393,7 @@ fn misstored_provider_refusal(
 ) -> String {
     let noun = |provider: crate::base::provider::Provider| match provider {
         crate::base::provider::Provider::Anthropic => "Claude",
-        crate::base::provider::Provider::Codex => "Codex",
+        crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => "Codex",
     };
     let said = match applied.provider {
         Some(stored) => format!("stored '{}' as a {} account", applied.name, noun(stored)),

@@ -229,7 +229,8 @@ fn merge_account(
                     crate::base::provider::Provider::Anthropic => {
                         entry.remove("provider");
                     }
-                    crate::base::provider::Provider::Codex => {
+                    crate::base::provider::Provider::Codex
+                    | crate::base::provider::Provider::Kiro => {
                         entry.insert(
                             "provider".to_string(),
                             Value::String(account.provider.as_str().to_string()),
@@ -243,6 +244,7 @@ fn merge_account(
                 // An Anthropic submission leaves the entry's key alone.
                 match account.provider {
                     crate::base::provider::Provider::Anthropic => {}
+                    crate::base::provider::Provider::Kiro => {} // Kiro has no codex home
                     crate::base::provider::Provider::Codex => match &account.codex_home {
                         Some(folder) => {
                             entry.insert("codexHome".to_string(), Value::String(folder.clone()));
@@ -253,7 +255,8 @@ fn merge_account(
                     },
                 }
                 match account.provider {
-                    crate::base::provider::Provider::Anthropic => {}
+                    crate::base::provider::Provider::Anthropic
+                    | crate::base::provider::Provider::Kiro => {}
                     crate::base::provider::Provider::Codex => {
                         entry.remove(CODEX_SYNC_PENDING_KEY);
                     }

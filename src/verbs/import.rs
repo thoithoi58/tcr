@@ -769,7 +769,7 @@ fn cli_proxy_api_entry(place: String, text: &str) -> Option<Found> {
                 file.organization_name,
             ),
         },
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             let mut login = crate::clients::codex_login::login_from_tokens(
                 file.id_token.as_deref(),
                 access_token,
@@ -812,7 +812,7 @@ fn lines(found: &[Found], verdicts: &[Verdict]) -> Vec<String> {
             };
             let provider = match found.provider {
                 Some(Provider::Anthropic) => "claude",
-                Some(Provider::Codex) => "codex",
+                Some(Provider::Codex | Provider::Kiro) => "codex",
                 None => "-",
             };
             let email = found.email.as_deref().unwrap_or("-").to_string();

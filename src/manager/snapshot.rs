@@ -249,7 +249,8 @@ impl Manager {
                 // therefore never carries the key.
                 let seven_day_span = match a.provider {
                     crate::base::provider::Provider::Anthropic => None,
-                    crate::base::provider::Provider::Codex => a
+                    crate::base::provider::Provider::Codex
+                    | crate::base::provider::Provider::Kiro => a
                         .quota
                         .live_reset(crate::records::quota::QuotaBucket::SevenDay, now)
                         .map(|reset| {
@@ -435,12 +436,14 @@ fn codex_snapshot_facts(a: &AccountRuntime) -> crate::records::stats::CodexFacts
     let quota_facts = a.quota.wire_facts(a.provider);
     match a.provider {
         crate::base::provider::Provider::Anthropic => quota_facts,
-        crate::base::provider::Provider::Codex => crate::records::stats::CodexFacts {
-            login_error: a.login_error.clone(),
-            codex_home: a.codex_home.clone(),
-            token_sync_pending: a.pending_codex_writeback.is_some(),
-            ..quota_facts
-        },
+        crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            crate::records::stats::CodexFacts {
+                login_error: a.login_error.clone(),
+                codex_home: a.codex_home.clone(),
+                token_sync_pending: a.pending_codex_writeback.is_some(),
+                ..quota_facts
+            }
+        }
     }
 }
 

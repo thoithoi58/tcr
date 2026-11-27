@@ -54,7 +54,7 @@ pub(crate) fn carries_ticks(provider: Provider, headers: &reqwest::header::Heade
         Provider::Anthropic => ANTHROPIC_TICK_HEADERS
             .iter()
             .any(|(utilization, _)| headers.contains_key(*utilization)),
-        Provider::Codex => CODEX_TICK_HEADERS
+        Provider::Codex | Provider::Kiro => CODEX_TICK_HEADERS
             .iter()
             .any(|(utilization, _)| headers.contains_key(*utilization)),
     }
@@ -116,7 +116,7 @@ pub(crate) fn header_ticks(
                 )
             }))
         }
-        Provider::Codex => {
+        Provider::Codex | Provider::Kiro => {
             // The parser owns primary/secondary length mapping and same-window merging.
             // All supplied slots need explicit resets before that merged reading is exact.
             let mut supplied = 0;
@@ -517,22 +517,24 @@ mod response_header_tests {
                     ]
                 })
                 .collect(),
-            Provider::Codex => [("primary", 10080, 604_800), ("secondary", 300, 18_000)]
-                .into_iter()
-                .flat_map(|(slot, minutes, seconds)| {
-                    [
-                        (format!("x-codex-{slot}-used-percent"), percent.to_string()),
-                        (
-                            format!("x-codex-{slot}-window-minutes"),
-                            minutes.to_string(),
-                        ),
-                        (
-                            format!("x-codex-{slot}-reset-at"),
-                            (start + seconds).to_string(),
-                        ),
-                    ]
-                })
-                .collect(),
+            Provider::Codex | Provider::Kiro => {
+                [("primary", 10080, 604_800), ("secondary", 300, 18_000)]
+                    .into_iter()
+                    .flat_map(|(slot, minutes, seconds)| {
+                        [
+                            (format!("x-codex-{slot}-used-percent"), percent.to_string()),
+                            (
+                                format!("x-codex-{slot}-window-minutes"),
+                                minutes.to_string(),
+                            ),
+                            (
+                                format!("x-codex-{slot}-reset-at"),
+                                (start + seconds).to_string(),
+                            ),
+                        ]
+                    })
+                    .collect()
+            }
         };
         for (name, value) in fields {
             headers.insert(
@@ -573,7 +575,10 @@ mod response_header_tests {
         // response headers while it is held, then record its usage at the body's end
         // (here in the same millisecond, the tightest case) and release the guard. Each
         // reading therefore brackets every request before its own.
-        for (idx, provider) in Provider::ALL.into_iter().enumerate() {
+        for (idx, provider) in [Provider::Anthropic, Provider::Codex]
+            .into_iter()
+            .enumerate()
+        {
             for step in 0..=24 {
                 let at = now + time::Duration::seconds(step * 2);
                 let flight = manager.enter_in_flight_at(idx, at);
