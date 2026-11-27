@@ -85,32 +85,6 @@ async fn kiro_request_never_reaches_the_anthropic_upstream() {
     assert_eq!(hits.load(Ordering::SeqCst), 0);
 }
 
-/// A Kiro request that selects a Kiro row sends nothing yet (Task 4 wires its upstream): it is
-/// refused by name, never sent with Codex's headers.
-#[tokio::test]
-async fn kiro_row_is_not_sent_upstream_until_its_upstream_is_wired() {
-    let (upstream, hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
-    let manager = fleet_configured(upstream, &["alice@example.com"], |config| {
-        config.accounts[0].provider = Provider::Kiro;
-    });
-    let (status, body) = drive(
-        manager,
-        Method::POST,
-        "/",
-        Some(loopback_peer()),
-        &[
-            ("authorization", "Bearer kiro-access-1"),
-            ("x-amz-target", KIRO_CHAT_TARGET),
-        ],
-        "{}",
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    let body = String::from_utf8_lossy(&body);
-    assert!(body.contains("Kiro"), "{body}");
-    assert_eq!(hits.load(Ordering::SeqCst), 0);
-}
-
 /// A Kiro serve records its own serving account and leaves Codex's where it was.
 #[test]
 fn kiro_serving_account_does_not_overwrite_codex() {

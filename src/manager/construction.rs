@@ -30,6 +30,7 @@ impl Manager {
     ) -> Arc<Self> {
         let upstream = config.upstream.clone();
         let codex_upstream = config.codex_upstream.clone();
+        let kiro_upstream = config.kiro_upstream.clone();
         let proxy_api_key = config.proxy.api_key.clone();
         let request_key = config
             .proxy
@@ -152,6 +153,7 @@ impl Manager {
             wake: crate::clients::wake::WakeDetector::new(),
             upstream,
             codex_upstream,
+            kiro_upstream,
             proxy_api_key,
             request_key,
             unkeyed: crate::request_key::UnkeyedCounters::default(),

@@ -639,6 +639,8 @@ pub struct Manager {
     /// Where a Codex account's requests go ([`config::Config::codex_upstream`]). Read
     /// through [`Self::upstream_for`]; `upstream` above stays the Anthropic origin.
     codex_upstream: String,
+    /// [`config::Config::kiro_upstream`]: the test origin that replaces every Kiro host.
+    kiro_upstream: Option<String>,
     proxy_api_key: Option<String>,
     /// The request key ([`crate::request_key`]), a boot-time snapshot of
     /// `proxy.requestKey` like `proxy_api_key` above. `None` holds no key, and then
@@ -988,9 +990,25 @@ impl Manager {
         match provider {
             crate::base::provider::Provider::Anthropic => &self.upstream,
             crate::base::provider::Provider::Codex => &self.codex_upstream,
-            // Kiro hosts are per-region and chosen per request (wired in a later task); no upstream here.
-            crate::base::provider::Provider::Kiro => "",
+            // Kiro hosts are per region and per target (`Self::kiro_origin`); only the test
+            // override is one origin.
+            crate::base::provider::Provider::Kiro => self.kiro_upstream.as_deref().unwrap_or(""),
         }
+    }
+
+    /// The origin a Kiro call with `x-amz-target` `target` goes to for account `idx`: the
+    /// `kiroUpstream` override, else the host for its profile ARN's region
+    /// ([`crate::base::provider::kiro_host`]).
+    pub fn kiro_origin(&self, idx: usize, target: &str) -> String {
+        if let Some(origin) = &self.kiro_upstream {
+            return origin.clone();
+        }
+        let arn = self.kiro_profile_arn(idx).unwrap_or_default();
+        let region = crate::base::provider::kiro_arn_region(&arn).unwrap_or("us-east-1");
+        format!(
+            "https://{}",
+            crate::base::provider::kiro_host(target, region)
+        )
     }
 
     /// Hard state of account `idx` — lets the proxy skip an account that a

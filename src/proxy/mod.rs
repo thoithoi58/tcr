@@ -66,6 +66,7 @@ use crate::request_key::{ProxySecrets, key_matches};
 use crate::stores::bound_tokens::BoundTokenKind;
 
 mod client_error;
+mod kiro;
 mod ladder;
 pub mod live_client;
 pub mod mitm;
@@ -4807,16 +4808,8 @@ async fn handle_request(
                 let id = manager.codex_account_id(idx);
                 build_codex_upstream_headers(&req_headers, &token, id.as_deref())
             }
-            // Kiro: re-credentialing and its upstream are wired in Task 4. Until then nothing
-            // is sent, so a Kiro token never reaches a Codex or Anthropic host.
-            Provider::Kiro => {
-                return ClientError::new(
-                    StatusCode::NOT_IMPLEMENTED,
-                    ErrorKind::Proxy,
-                    "Serving Kiro requests is not supported yet by this tcr build.",
-                )
-                .respond(provider);
-            }
+            // Kiro: the pooled bearer; its profile ARN is swapped in the body and query below.
+            Provider::Kiro => kiro::build_kiro_upstream_headers(&req_headers, &token),
         };
         // The body THIS account sends, built once beside its headers and for the same reason:
         // the exit lock, the direct send and the blind carry all take this one value, so a
@@ -4838,8 +4831,11 @@ async fn handle_request(
                     _ => body_bytes.clone(),
                 },
                 Provider::Codex => body_bytes.clone(),
-                // Kiro: the `profileArn` swap is wired in Task 4 (no Kiro request gets here yet).
-                Provider::Kiro => body_bytes.clone(),
+                // Kiro: the serving account's profile replaces the client's.
+                Provider::Kiro => match manager.kiro_profile_arn(idx) {
+                    Some(arn) => kiro::swap_profile_arn_in_body(&body_bytes, &arn),
+                    None => body_bytes.clone(),
+                },
             });
         // **The exit lock, before the direct attempt and not inside its failure
         // arm.** An account the operator locked to one Mac leaves from that Mac
@@ -4900,7 +4896,28 @@ async fn handle_request(
         // encoding, then set OUR bearer (the client's authorization was dropped).
         // The origin is the request's provider's: a Codex request never reaches
         // the Anthropic upstream, whichever account served it.
-        let url = format!("{}{}", manager.upstream_for(provider), path_and_query);
+        let url = match provider {
+            Provider::Anthropic | Provider::Codex => {
+                format!("{}{}", manager.upstream_for(provider), path_and_query)
+            }
+            // Kiro: the host is per target and per the serving profile's region, and a
+            // query-string `profileArn` names the serving profile too.
+            Provider::Kiro => {
+                let origin = manager.kiro_origin(idx, amz_target.unwrap_or_default());
+                match (
+                    path_and_query.split_once('?'),
+                    manager.kiro_profile_arn(idx),
+                ) {
+                    (Some((path, query)), Some(arn)) => {
+                        format!(
+                            "{origin}{path}?{}",
+                            kiro::swap_profile_arn_in_query(query, &arn)
+                        )
+                    }
+                    _ => format!("{origin}{path_and_query}"),
+                }
+            }
+        };
         let mut builder = http
             .request(method.clone(), &url)
             .headers(upstream_headers.clone());
@@ -5357,7 +5374,7 @@ async fn handle_request(
                 let body_cap = match provider {
                     Provider::Anthropic => RATE_LIMIT_BODY_CAP,
                     Provider::Codex => MAX_BODY_BYTES,
-                    // Kiro: its 403 handling is wired in Task 4; forwarded like Codex's.
+                    // Kiro: its 403 handling is wired in Task 7; forwarded like Codex's.
                     Provider::Kiro => MAX_BODY_BYTES,
                 };
                 let body = if let Ok(Ok(body)) = tokio::time::timeout(
@@ -5416,7 +5433,7 @@ async fn handle_request(
                             });
                         }
                     }
-                    // Kiro: its own 403 reading is wired in Task 4; until then the plain refusal.
+                    // Kiro: its own 403 reading is wired in Task 7; until then the plain refusal.
                     Provider::Kiro => {}
                     Provider::Anthropic => {}
                 }
@@ -5582,7 +5599,7 @@ async fn handle_request(
                                 );
                                 break 'attempt step;
                             }
-                            // Kiro: its 429 reading is wired in Task 4; until then the
+                            // Kiro: its 429 reading is wired in Task 7; until then the
                             // generic no-guidance handling below.
                             Provider::Kiro => {}
                             Provider::Anthropic => {}
@@ -6177,7 +6194,7 @@ async fn handle_request(
                     continue;
                 }
             }
-            // Kiro: a model refusal is read in Task 4.
+            // Kiro: a model refusal is read in Task 7.
             Provider::Kiro => {}
             Provider::Anthropic => {}
         }
@@ -8474,8 +8491,8 @@ fn exhausted_response(
     let retry_after = hint.retry_after;
     let advertised_retry_after = advertised_retry_after(&hint);
     match provider {
-        // Kiro: its exhaustion answer is refined in Task 4; until then one that names Kiro,
-        // never a Claude or Codex one.
+        // Kiro: a 503 that names Kiro, never a Claude or Codex answer; Kiro has no quota hint
+        // to time a retry by until Task 7.
         Provider::Kiro => {
             tracing::warn!(
                 provider = provider.as_str(),

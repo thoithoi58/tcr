@@ -257,6 +257,11 @@ impl Manager {
             .egress_pin_at(idx)
     }
 
+    /// A Kiro row's profile ARN, which its requests carry in place of the client's.
+    pub fn kiro_profile_arn(&self, idx: usize) -> Option<String> {
+        self.account(idx, |a| a.kiro_profile_arn.clone()).flatten()
+    }
+
     /// The pooled `account_uuid` to inject for account `idx` (a clone — the
     /// request outlives the lock). `None` when the account has no configured
     /// UUID, in which case the proxy leaves the body unchanged.

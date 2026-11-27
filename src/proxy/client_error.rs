@@ -131,19 +131,26 @@ impl ClientError {
                     self.retry_after,
                 )
             }
-            // Kiro: the same plain JSON envelope until Task 4 gives Kiro its own error shape.
+            // Kiro: the AWS JSON 1.0 error shape kiro-cli's SDK reads, `__type` (also sent as
+            // `x-amzn-errortype`) and `message`.
             (Provider::Kiro, warn) => {
                 if warn {
                     warn_refusal(self.status, kind, &self.message);
                 }
-                codex_error_response(
+                let mut response = codex_error_response(
                     self.status,
-                    serde_json::json!({
-                        "error": { "type": kind, "message": self.message },
-                    })
-                    .to_string(),
+                    serde_json::json!({ "__type": kind, "message": self.message }).to_string(),
                     self.retry_after,
-                )
+                );
+                let headers = response.headers_mut();
+                headers.insert(
+                    hyper::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/x-amz-json-1.0"),
+                );
+                if let Ok(value) = HeaderValue::from_str(kind) {
+                    headers.insert("x-amzn-errortype", value);
+                }
+                response
             }
         };
         if let Some(should_retry) = self.should_retry {
@@ -200,6 +207,27 @@ mod tests {
             serde_json::json!({
                 "type": "error",
                 "error": { "type": "proxy_error", "message": "Upstream unreachable." },
+            })
+        );
+    }
+
+    /// A Kiro refusal is in the AWS JSON 1.0 error shape kiro-cli's SDK parses.
+    #[tokio::test]
+    async fn a_kiro_refusal_is_in_aws_json_envelope() {
+        let kiro = ClientError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorKind::Proxy,
+            "No usable Kiro account is available in tcr.",
+        )
+        .respond(Provider::Kiro);
+        assert_eq!(kiro.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(kiro.headers()["content-type"], "application/x-amz-json-1.0");
+        assert_eq!(kiro.headers()["x-amzn-errortype"], "proxy_error");
+        assert_eq!(
+            body_of(kiro).await,
+            serde_json::json!({
+                "__type": "proxy_error",
+                "message": "No usable Kiro account is available in tcr.",
             })
         );
     }

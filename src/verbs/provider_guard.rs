@@ -172,8 +172,8 @@ pub fn codex_group_add_warning(name: &str, group: &str) -> String {
     )
 }
 
-/// [`codex_group_add_warning`] for a Kiro account. Kiro selection does not read a group
-/// (Kiro routing lands in Task 4), so the label parks the account and never routes to it.
+/// [`codex_group_add_warning`] for a Kiro account. Kiro selection does not read a group, so
+/// the label parks the account and never routes to it.
 pub fn kiro_group_add_warning(name: &str, group: &str) -> String {
     format!(
         "warning: '{name}' is a Kiro account. A Kiro session cannot ask for a group, so \

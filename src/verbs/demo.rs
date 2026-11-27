@@ -52,6 +52,8 @@ fn base(name: &str, priority: i64) -> AccountRuntime {
         account_uuid: None,
         org_uuid: None,
         org_name: Some("Demo Org".to_string()),
+        kiro_profile_arn: None,
+        kiro_region: None,
         priority,
         disabled: false,
         removed: false,

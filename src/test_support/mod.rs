@@ -82,6 +82,7 @@ impl Config {
             proxy: ProxyConfig::default(),
             upstream: "https://api.anthropic.com".to_string(),
             codex_upstream: default_codex_upstream(),
+            kiro_upstream: None,
             switch_threshold: 0.90,
             fable_weekly_threshold: None,
             pacing: PacingConfig::default(),

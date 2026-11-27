@@ -78,6 +78,30 @@ pub fn kiro_target(headers: &hyper::header::HeaderMap) -> Option<&str> {
     headers.get(KIRO_TARGET_HEADER)?.to_str().ok()
 }
 
+/// The host a Kiro call with `x-amz-target` `target` goes to in `region`: streaming calls to
+/// `runtime`, telemetry to `q.<region>.amazonaws.com`, every other call to `management`.
+pub fn kiro_host(target: &str, region: &str) -> String {
+    if target.starts_with(KIRO_TARGET_PREFIXES[0]) {
+        format!("runtime.{region}.kiro.dev")
+    } else if target == KIRO_TELEMETRY_TARGET {
+        format!("q.{region}.amazonaws.com")
+    } else {
+        format!("management.{region}.kiro.dev")
+    }
+}
+
+/// The region of a profile ARN (`arn:aws:codewhisperer:<region>:<account>:profile/<id>`), its
+/// 4th `:` field; `None` when that field is missing, empty, or not a bare region name (it is
+/// spliced into a host, so a `.` or `/` could name another one).
+pub fn kiro_arn_region(arn: &str) -> Option<&str> {
+    arn.split(':').nth(3).filter(|region| {
+        !region.is_empty()
+            && region
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
 impl Provider {
     /// Every provider, in declaration order: what a server built from this source can store,
     /// and therefore what it advertises on its account-add route (`proxy::PROVIDERS_HEADER`).

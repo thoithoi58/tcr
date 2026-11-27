@@ -341,8 +341,11 @@ impl Manager {
                         // neither sits inside the two conditions above.
                         match account.provider {
                             crate::base::provider::Provider::Anthropic => {}
-                            // Codex-only: the codex CLI login slot.
-                            crate::base::provider::Provider::Kiro => {}
+                            // A Kiro re-import may name a new profile or login region.
+                            crate::base::provider::Provider::Kiro => {
+                                row.kiro_profile_arn.clone_from(&account.kiro_profile_arn);
+                                row.kiro_region.clone_from(&account.kiro_region);
+                            }
                             crate::base::provider::Provider::Codex => {
                                 row.login_error = None;
                                 row.codex_home.clone_from(&account.codex_home);

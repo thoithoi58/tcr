@@ -976,6 +976,10 @@ pub struct Config {
         skip_serializing_if = "is_default_codex_upstream"
     )]
     pub codex_upstream: String,
+    /// One origin every Kiro call goes to instead of its per-region host (`kiro_host`). Tests
+    /// only: it points the Kiro hosts at a stub. Absent means the real hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_upstream: Option<String>,
     #[serde(default = "default_switch_threshold")]
     pub switch_threshold: f64,
     /// Override for the Fable weekly bucket (`7d_oi`) alone. `None` (absent from

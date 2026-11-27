@@ -43,6 +43,10 @@ pub struct AccountRuntime {
     /// when the same email is logged into two orgs (finding #9).
     pub org_uuid: Option<String>,
     pub org_name: Option<String>,
+    /// Mirror [`config::Account::kiro_profile_arn`] and `kiro_region`: a Kiro request carries
+    /// the serving row's ARN, and its host is the ARN's region.
+    pub kiro_profile_arn: Option<String>,
+    pub kiro_region: Option<String>,
     pub priority: i64,
     pub disabled: bool,
     /// The config file no longer holds this account: it was deleted (`tcr
@@ -324,6 +328,8 @@ impl AccountRuntime {
             account_uuid: account.account_uuid.clone(),
             org_uuid: account.org_uuid.clone(),
             org_name: account.org_name.clone(),
+            kiro_profile_arn: account.kiro_profile_arn.clone(),
+            kiro_region: account.kiro_region.clone(),
             priority: account.priority.unwrap_or(0),
             disabled: account.disabled.unwrap_or(false),
             removed: false,
