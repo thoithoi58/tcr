@@ -791,3 +791,15 @@ fn a_codex_request_never_consults_the_fable_weekly_bucket() {
         "select_revalidation must not gate a Codex request on the Fable bucket"
     );
 }
+
+/// A Kiro row is never a Codex candidate: with only one in the pool a Codex request must reach
+/// the "no usable Codex account" refusal, not wait on a Kiro row, and the pool is not "refused".
+#[test]
+fn a_kiro_row_alone_is_no_codex_candidate() {
+    let manager = live_manager(config_with(vec![Account {
+        provider: Provider::Kiro,
+        ..account("alice@example.com")
+    }]));
+    assert!(!manager.codex_account_can_serve_eventually(None));
+    assert!(!manager.codex_pool_is_refused(OffsetDateTime::now_utc(), None, None));
+}

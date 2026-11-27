@@ -428,7 +428,15 @@ impl UsageProber for LiveUsageProber {
                     async move { fetch_usage_at(&client, &credential.access_token, &url).await },
                 )
             }
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            // Kiro usage is wired in a later task; never send its bearer to the Codex origin.
+            crate::base::provider::Provider::Kiro => Box::pin(async {
+                Err(ProbeError {
+                    status: None,
+                    message: "the Kiro usage probe is not wired yet".to_owned(),
+                    retry_after_secs: None,
+                })
+            }),
+            crate::base::provider::Provider::Codex => {
                 let base = self.codex_base.clone();
                 Box::pin(async move {
                     crate::records::codex_probe::fetch_usage(
@@ -564,6 +572,23 @@ impl ProbeStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Kiro probe is refused without any I/O: the Codex origin never sees its bearer.
+    #[tokio::test]
+    async fn kiro_probe_makes_no_request() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let prober = LiveUsageProber::new().with_codex_base(base);
+        let credential = ProbeCredential {
+            provider: crate::base::provider::Provider::Kiro,
+            access_token: "kiro-access-1".to_owned(),
+            account_id: None,
+        };
+        let error = prober.probe(credential).await.expect_err("refused");
+        assert!(error.message.contains("Kiro"));
+        let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "the stub origin saw a connection");
+    }
 
     #[tokio::test]
     async fn fetch_usage_reads_numeric_retry_after_from_the_wire() {

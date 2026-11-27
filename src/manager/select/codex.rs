@@ -21,9 +21,8 @@ impl Manager {
     ) -> HashSet<usize> {
         match provider {
             crate::base::provider::Provider::Anthropic => HashSet::new(),
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
-                self.codex_accounts_with_unsupported_exit()
-            }
+            crate::base::provider::Provider::Kiro => HashSet::new(),
+            crate::base::provider::Provider::Codex => self.codex_accounts_with_unsupported_exit(),
         }
     }
 
@@ -115,8 +114,9 @@ impl Manager {
             .iter()
             .enumerate()
             .filter(|(idx, account)| match account.provider {
-                crate::base::provider::Provider::Anthropic => false,
-                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+                crate::base::provider::Provider::Anthropic
+                | crate::base::provider::Provider::Kiro => false,
+                crate::base::provider::Provider::Codex => {
                     !account.removed
                         && bound_to.is_none_or(|bound| bound == *idx)
                         && locked.is_none_or(|locked_idx| locked_idx == *idx)

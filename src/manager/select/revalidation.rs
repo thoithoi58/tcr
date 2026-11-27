@@ -10,9 +10,8 @@ impl Manager {
     ) -> &std::sync::atomic::AtomicI64 {
         match provider {
             crate::base::provider::Provider::Anthropic => &self.next_revalidation_at_ms,
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
-                &self.next_codex_revalidation_at_ms
-            }
+            crate::base::provider::Provider::Codex => &self.next_codex_revalidation_at_ms,
+            crate::base::provider::Provider::Kiro => &self.next_kiro_revalidation_at_ms,
         }
     }
 

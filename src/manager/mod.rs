@@ -840,6 +840,7 @@ pub struct Manager {
     next_revalidation_at_ms: std::sync::atomic::AtomicI64,
     /// Codex has its own revalidation budget; a Claude fallback never spends it.
     next_codex_revalidation_at_ms: std::sync::atomic::AtomicI64,
+    next_kiro_revalidation_at_ms: std::sync::atomic::AtomicI64,
     /// Connection-scoped affinity for NOISE traffic (`/api/event_logging`,
     /// `/mcp-registry` — see [`classify_request`]): connection key
     /// ([`crate::proxy::SessionKey`]'s wrapped `u64`, minted per-connection by
