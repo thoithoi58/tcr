@@ -802,9 +802,8 @@ impl StatusPayload {
     ) -> u64 {
         let wire = match provider {
             crate::base::provider::Provider::Anthropic => None,
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
-                Some(provider.as_str())
-            }
+            crate::base::provider::Provider::Codex => Some(provider.as_str()),
+            crate::base::provider::Provider::Kiro => Some(provider.as_str()),
         };
         self.sessions
             .iter()
@@ -1118,9 +1117,9 @@ impl QuotaPayload {
             .iter()
             .filter(|account| match account.provider {
                 crate::base::provider::Provider::Anthropic => true,
-                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
-                    false
-                }
+                crate::base::provider::Provider::Codex => false,
+                // Kiro capacity is not a v1 Claude quota either.
+                crate::base::provider::Provider::Kiro => false,
             })
             .map(|a| AccountQuota {
                 name: a.name.clone(),

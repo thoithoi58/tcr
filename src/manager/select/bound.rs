@@ -94,7 +94,12 @@ impl Manager {
             .provider;
         let unsupported_exit = match provider {
             crate::base::provider::Provider::Anthropic => false,
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            crate::base::provider::Provider::Codex => {
+                self.codex_accounts_with_unsupported_exit().contains(&idx)
+            }
+            // The slot set is every provider's strict peer exit
+            // (`Account::has_unsupported_strict_peer_exit`), and Kiro cannot exit from a peer.
+            crate::base::provider::Provider::Kiro => {
                 self.codex_accounts_with_unsupported_exit().contains(&idx)
             }
         };

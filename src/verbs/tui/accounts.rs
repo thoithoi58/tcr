@@ -416,7 +416,8 @@ fn relogin_hint(
 ) -> Option<Line<'static>> {
     match account.provider {
         // Kiro: no re-login command to name until `tcr login --from-kiro` (Task 3).
-        Provider::Anthropic | Provider::Kiro => return None,
+        Provider::Kiro => return None,
+        Provider::Anthropic => return None,
         Provider::Codex => {}
     }
     if account.gate != GateReason::Login {

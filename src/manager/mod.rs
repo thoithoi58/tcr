@@ -79,7 +79,8 @@ use accounts::account_runtime::match_listed;
 pub use accounts::account_runtime::{AccountRuntime, AccountStatus};
 pub use accounts::add_account::{AddAccountOutcome, AddPersist};
 pub use accounts::control_account::{
-    CODEX_HAS_NO_CONTROL_ACCOUNT, ControlPersist, SetControlOutcome, codex_control_refusal,
+    CODEX_HAS_NO_CONTROL_ACCOUNT, ControlPersist, KIRO_HAS_NO_CONTROL_ACCOUNT, SetControlOutcome,
+    codex_control_refusal, kiro_control_refusal,
 };
 pub use accounts::disable_and_priority::{DisablePersist, SetDisabledOutcome, SetPriorityOutcome};
 pub use resets::claude::{ClaudeResetError, ClaudeResetOutcome, ClaudeResetResponse};

@@ -534,8 +534,9 @@ impl Manager {
             match accounts.get_mut(idx) {
                 Some(account) => {
                     let was_codex_refused = match account.provider {
-                        crate::base::provider::Provider::Anthropic
-                        | crate::base::provider::Provider::Kiro => false,
+                        crate::base::provider::Provider::Anthropic => false,
+                        // Codex-only: ChatGPT's `rejected` status.
+                        crate::base::provider::Provider::Kiro => false,
                         crate::base::provider::Provider::Codex => {
                             account.quota.status.as_deref() == Some("rejected")
                         }

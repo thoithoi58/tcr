@@ -340,8 +340,9 @@ impl Manager {
                         // of tcr's own) is the submission's. Whatever the row's status was, so
                         // neither sits inside the two conditions above.
                         match account.provider {
-                            crate::base::provider::Provider::Anthropic
-                            | crate::base::provider::Provider::Kiro => {}
+                            crate::base::provider::Provider::Anthropic => {}
+                            // Codex-only: the codex CLI login slot.
+                            crate::base::provider::Provider::Kiro => {}
                             crate::base::provider::Provider::Codex => {
                                 row.login_error = None;
                                 row.codex_home.clone_from(&account.codex_home);
@@ -640,9 +641,11 @@ impl Manager {
         for_disk.expires_at = fresh.expires_at;
         match fresh.provider {
             crate::base::provider::Provider::Anthropic => {}
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            crate::base::provider::Provider::Codex => {
                 for_disk.extra.remove(config::CODEX_SYNC_PENDING_KEY);
             }
+            // The codex CLI sync marker is Codex's; a Kiro row's extra keys are not ours to drop.
+            crate::base::provider::Provider::Kiro => {}
         }
 
         let outcome = config::save_account(path, &for_disk);

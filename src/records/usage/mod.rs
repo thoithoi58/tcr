@@ -872,7 +872,9 @@ impl UsageTracker {
             // The week, for a Codex record only. Pruned here, against the newest minute held, so it
             // never holds more than a week.
             match record.provider {
-                Provider::Anthropic | Provider::Kiro => {}
+                Provider::Anthropic => {}
+                // Kiro has no weekly window, so keeps no week.
+                Provider::Kiro => {}
                 Provider::Codex => {
                     account.week.entry(minute).or_default().add(&totals);
                     let newest = account

@@ -1328,7 +1328,11 @@ impl WireSessionTracker {
         tally.output += record.output;
         match entry.provider {
             crate::base::provider::Provider::Anthropic => {}
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            crate::base::provider::Provider::Codex => {
+                tally.requests += 1;
+            }
+            // This session's own tally: Kiro bills credits, so it counts its unpriced requests too.
+            crate::base::provider::Provider::Kiro => {
                 tally.requests += 1;
             }
         }

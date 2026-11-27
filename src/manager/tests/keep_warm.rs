@@ -918,3 +918,30 @@ fn warm_targets_ignores_the_boot_gate_when_probing_is_disabled() {
         "with the probe off there is nothing to wait for; keep-warm must not go dark"
     );
 }
+
+/// A Kiro account is never a keep-warm target either: the warm would hand its bearer to
+/// Anthropic's upstream.
+#[tokio::test]
+async fn warm_targets_never_lists_a_kiro_account() {
+    let warmed = Arc::new(Mutex::new(Vec::new()));
+    let kiro = Account {
+        provider: crate::base::provider::Provider::Kiro,
+        ..account("bob@example.com", 0)
+    };
+    let manager = build_manager_with_warmer(
+        config_with(vec![account("alice@example.com", 0), kiro]),
+        counting_refresher(),
+        Arc::new(RecordingWarmer {
+            warmed: Arc::clone(&warmed),
+        }),
+    );
+    mark_all_probed(&manager);
+
+    assert_eq!(manager.warm_targets(), vec![0]);
+    manager.warm_all().await;
+    assert_eq!(
+        warmed.lock().expect("warmed lock poisoned").clone(),
+        vec!["at-alice@example.com".to_string()],
+        "no warm request ever carries the Kiro row's bearer"
+    );
+}

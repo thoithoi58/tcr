@@ -106,7 +106,9 @@ impl Manager {
             // third provider decides here instead of inheriting an answer.
             .filter(|(_, a)| match a.provider {
                 crate::base::provider::Provider::Anthropic => true,
-                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => false,
+                crate::base::provider::Provider::Codex => false,
+                // Same reason: a Kiro bearer must never reach Anthropic's upstream.
+                crate::base::provider::Provider::Kiro => false,
             })
             .filter(|(_, a)| {
                 a.account_type.is_oauth()

@@ -469,7 +469,11 @@ impl Account {
     const fn has_unsupported_strict_peer_exit(&self) -> bool {
         match self.provider {
             crate::base::provider::Provider::Anthropic => false,
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            crate::base::provider::Provider::Codex => {
+                self.egress_strict && self.egress.peer().is_some()
+            }
+            // Kiro is off the peer mesh too, so a strict peer exit is just as unhonourable.
+            crate::base::provider::Provider::Kiro => {
                 self.egress_strict && self.egress.peer().is_some()
             }
         }

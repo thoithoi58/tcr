@@ -114,8 +114,9 @@ impl Manager {
             .iter()
             .enumerate()
             .filter(|(idx, account)| match account.provider {
-                crate::base::provider::Provider::Anthropic
-                | crate::base::provider::Provider::Kiro => false,
+                crate::base::provider::Provider::Anthropic => false,
+                // A Kiro row is never a Codex candidate.
+                crate::base::provider::Provider::Kiro => false,
                 crate::base::provider::Provider::Codex => {
                     !account.removed
                         && bound_to.is_none_or(|bound| bound == *idx)

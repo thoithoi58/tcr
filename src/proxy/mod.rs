@@ -2912,6 +2912,12 @@ async fn set_control_handler(State(manager): State<Arc<Manager>>, req: Request) 
             ErrorKind::InvalidRequest,
             &crate::manager::codex_control_refusal(&name),
         ),
+        SetControlOutcome::KiroAccount(name) => route_error(
+            &CONTROL_ROUTE,
+            StatusCode::CONFLICT,
+            ErrorKind::InvalidRequest,
+            &crate::manager::kiro_control_refusal(&name),
+        ),
         SetControlOutcome::Applied { name, persist } => json_ok(
             &CONTROL_ROUTE,
             &SetControlResponse {

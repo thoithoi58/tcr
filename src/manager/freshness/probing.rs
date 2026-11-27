@@ -437,10 +437,9 @@ impl Manager {
         // asking it would only hand a Codex bearer to the wrong provider.
         match self.provider(idx) {
             Some(crate::base::provider::Provider::Anthropic) => {}
-            Some(
-                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro,
-            )
-            | None => return,
+            Some(crate::base::provider::Provider::Codex) | None => return,
+            // Kiro's plan is not Anthropic's to answer either; Kiro quota lands in Task 7.
+            Some(crate::base::provider::Provider::Kiro) => return,
         }
         let (already_known, token) = {
             let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
@@ -551,8 +550,9 @@ impl Manager {
                 return;
             };
             match account.provider {
-                crate::base::provider::Provider::Anthropic
-                | crate::base::provider::Provider::Kiro => return,
+                crate::base::provider::Provider::Anthropic => return,
+                // Codex-only: the plan claim is ChatGPT's.
+                crate::base::provider::Provider::Kiro => return,
                 crate::base::provider::Provider::Codex => {}
             }
             if account.organization_type.as_deref() == Some(plan_type) {
@@ -661,12 +661,14 @@ mod tests {
         ) -> crate::records::probe::ProbeFuture {
             let codex = match credential.provider {
                 crate::base::provider::Provider::Anthropic => None,
-                crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+                crate::base::provider::Provider::Codex => {
                     Some(crate::records::codex_probe::CodexProbeFacts {
                         plan_type: Some("pro".into()),
                         ..Default::default()
                     })
                 }
+                // Kiro has no Codex probe facts.
+                crate::base::provider::Provider::Kiro => None,
             };
             Box::pin(async move {
                 Ok(Usage {
@@ -708,7 +710,9 @@ mod tests {
         });
         let expected_plan = match provider {
             crate::base::provider::Provider::Anthropic => "claude_team",
-            crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro => {
+            // Never called with Kiro: Kiro has no plan persistence yet (Task 7).
+            crate::base::provider::Provider::Kiro => "",
+            crate::base::provider::Provider::Codex => {
                 account["organizationType"] = serde_json::json!("plus");
                 account["accountUuid"] = serde_json::json!("11111111-1111-4111-8111-111111111111");
                 "pro"
@@ -763,6 +767,30 @@ mod tests {
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["accounts"][0]["organizationType"], expected_plan);
+    }
+
+    struct NoPlan;
+
+    impl PlanProber for NoPlan {
+        fn plan(&self, _: String) -> crate::records::probe::PlanFuture {
+            panic!("a Kiro row must never ask Anthropic's profile endpoint for its plan");
+        }
+    }
+
+    /// A Kiro row's plan is never asked of Anthropic's profile endpoint: its bearer stays home.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_kiro_plan_is_never_asked_of_the_anthropic_profile() {
+        let mut kiro = config::Account::fixture("alice@example.com/kiro");
+        kiro.provider = crate::base::provider::Provider::Kiro;
+        let manager = Manager::new(
+            Config::fixture(vec![kiro]),
+            Arc::new(NoNetwork),
+            Arc::new(NoNetwork),
+            Arc::new(NoNetwork),
+            None,
+        );
+        manager.set_plan_prober(Arc::new(NoPlan));
+        manager.backfill_plan_if_unknown(0).await;
     }
 
     #[tokio::test(flavor = "current_thread")]

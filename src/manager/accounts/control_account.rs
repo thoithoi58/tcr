@@ -37,6 +37,8 @@ pub enum SetControlOutcome {
     /// boot path ignores such a `controlAccount`, so accepting it here would
     /// persist a setting the next start throws away.
     CodexAccount(String),
+    /// [`Self::CodexAccount`] for a Kiro account ([`kiro_control_refusal`]).
+    KiroAccount(String),
 }
 
 /// Why a Codex account cannot be the control account, in the words both places
@@ -51,6 +53,18 @@ pub const CODEX_HAS_NO_CONTROL_ACCOUNT: &str = "Codex has no control-account sem
 pub fn codex_control_refusal(name: &str) -> String {
     format!(
         "'{name}' is a Codex account, and {CODEX_HAS_NO_CONTROL_ACCOUNT}, so it cannot be the \
+         control account."
+    )
+}
+
+/// [`CODEX_HAS_NO_CONTROL_ACCOUNT`] for Kiro.
+pub const KIRO_HAS_NO_CONTROL_ACCOUNT: &str = "Kiro has no control-account semantics yet";
+
+/// `tcr control`'s refusal of the Kiro account `name`, live
+/// ([`SetControlOutcome::KiroAccount`]) and offline alike.
+pub fn kiro_control_refusal(name: &str) -> String {
+    format!(
+        "'{name}' is a Kiro account, and {KIRO_HAS_NO_CONTROL_ACCOUNT}, so it cannot be the \
          control account."
     )
 }
@@ -285,9 +299,11 @@ impl Manager {
                 // provider decides this too instead of inheriting an answer.
                 crate::base::identity::Match::One(idx) => match accounts[idx].provider {
                     crate::base::provider::Provider::Anthropic => (idx, accounts[idx].name.clone()),
-                    crate::base::provider::Provider::Codex
-                    | crate::base::provider::Provider::Kiro => {
+                    crate::base::provider::Provider::Codex => {
                         return SetControlOutcome::CodexAccount(accounts[idx].name.clone());
+                    }
+                    crate::base::provider::Provider::Kiro => {
+                        return SetControlOutcome::KiroAccount(accounts[idx].name.clone());
                     }
                 },
                 crate::base::identity::Match::None => return SetControlOutcome::NoMatch,

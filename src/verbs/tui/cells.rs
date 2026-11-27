@@ -109,7 +109,8 @@ pub(super) fn gate_chip(account: &AccountSnapshot, now: OffsetDateTime) -> (Stri
     match account.provider {
         // Kiro reads the shared chips until its own gates land (Task 8): the Codex ones
         // speak ChatGPT's terms and read the Codex slot.
-        Provider::Anthropic | Provider::Kiro => {}
+        Provider::Kiro => {}
+        Provider::Anthropic => {}
         Provider::Codex => {
             if let Some(chip) = codex_gate_chip(account, now) {
                 return chip;
