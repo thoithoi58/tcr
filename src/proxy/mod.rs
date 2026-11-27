@@ -5825,6 +5825,26 @@ async fn handle_request(
             );
         }
 
+        match provider {
+            // Kiro: a 2xx is an AWS event stream, binary-framed and not SSE, so `sniff_sse` would
+            // send it to the buffered arm and kiro-cli would see nothing until the turn ended.
+            // Relayed as it arrives, unparsed; the in-flight guard lives as long as the body.
+            Provider::Kiro if status.is_success() => {
+                let body = resp.bytes_stream().map(move |chunk| {
+                    let _held = &in_flight;
+                    chunk
+                });
+                return build_response(
+                    status,
+                    &up_headers,
+                    Body::from_stream(body),
+                    ServedBy::PooledAccount,
+                );
+            }
+            Provider::Kiro => {}
+            Provider::Codex => {}
+            Provider::Anthropic => {}
+        }
         let declared_stream = up_headers
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())

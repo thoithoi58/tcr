@@ -162,3 +162,58 @@ async fn kiro_row_from_config_is_served_with_its_bearer_and_arn() {
         got.uri
     );
 }
+
+/// A Kiro chat answers in an AWS event stream, binary-framed, which is not SSE: it is relayed
+/// as it arrives, so the client reads the first frame while the upstream is still sending.
+#[tokio::test]
+async fn kiro_event_stream_is_relayed_as_it_arrives() {
+    use futures::StreamExt as _;
+    const FIRST: &[u8] = b"\x00\x00\x00\x10\x00\x00\x00\x00first-frame";
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = Arc::clone(&release);
+    let app = Router::new().fallback(axum::routing::any(move || {
+        let gate = Arc::clone(&gate);
+        async move {
+            let frames =
+                futures::stream::once(async { Ok::<_, std::io::Error>(Bytes::from_static(FIRST)) })
+                    .chain(futures::stream::once(async move {
+                        gate.notified().await;
+                        Ok(Bytes::from_static(b"rest"))
+                    }));
+            (
+                [("content-type", "application/vnd.amazon.eventstream")],
+                Body::from_stream(frames),
+            )
+        }
+    }));
+    let kiro = stub::http(app);
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let manager = fleet_configured(anthropic, &["alice@example.com"], |config| {
+        let row = &mut config.accounts[0];
+        row.provider = Provider::Kiro;
+        row.access_token = "kiro-access-1".to_string();
+        row.kiro_profile_arn = Some(SERVING_ARN.to_string());
+        config.kiro_upstream = Some(kiro.url());
+    });
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        let response = drive_full(
+            manager,
+            Method::POST,
+            "/",
+            Some(loopback_peer()),
+            &[("x-amz-target", KIRO_CHAT_TARGET)],
+            "{}",
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body().into_data_stream();
+        let first = body.next().await.unwrap().unwrap();
+        (first, body)
+    })
+    .await;
+    let (first, mut body) =
+        first.expect("the first frame must reach the client before the upstream finishes");
+    assert_eq!(&first[..], FIRST);
+    release.notify_one();
+    assert_eq!(&body.next().await.unwrap().unwrap()[..], b"rest");
+}
