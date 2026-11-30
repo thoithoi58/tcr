@@ -598,7 +598,7 @@ whatever it finds.
 
 Runs the browser OAuth flow and adds the resulting account to the pool. With `--codex` it signs
 in a Codex account instead, by running `codex login` in a folder of tcr's own; with `--from-codex`
-it imports the login the `codex` CLI already holds.
+it imports the login the `codex` CLI already holds; with `--from-kiro` it imports the login `kiro-cli` holds.
 
 | flag | type | default | effect |
 |---|---|---|---|
@@ -610,8 +610,42 @@ it imports the login the `codex` CLI already holds.
 | `--from-codex` | bool | `false` | add a Codex account from the login the `codex` CLI on this machine already holds — see below. Refused together with `--token` or `--from-claude-code` |
 | `--codex` | bool | `false` | sign in a Codex account by running `codex login` in a throwaway folder of tcr's own, so the `codex` CLI keeps its own login — see below. Refused together with `--token`, `--from-claude-code` or `--from-codex` |
 | `--codex-home <dir>` | path | none | read `<dir>/auth.json` instead of `$CODEX_HOME/auth.json`; accepted only with `--from-codex` |
+| `--from-kiro` | bool | `false` | add a Kiro account from the login `kiro-cli` holds on this machine — see below. Refused together with `--token`, `--from-claude-code`, `--from-codex` or `--codex` |
+| `--kiro-db <file>` | path | none | read the kiro-cli database at `<file>` instead of the default place; accepted only with `--from-kiro` |
 | `--name <name>` | string | none | name this account explicitly instead of letting `login` mint a name for it; refused when another account already has that name |
 | `--non-interactive` | bool | `false` | drive the login from another program: never reads stdin, never opens the browser itself (under `--codex`, `codex` opens it), reports progress as JSON lines — see below |
+
+### `--from-kiro`: importing the login kiro-cli already has
+
+```bash
+kiro-cli login                 # once, if kiro-cli is signed out
+tcr login --from-kiro
+tcr login --from-kiro --name work-kiro
+```
+
+tcr reads kiro-cli's login with the system `sqlite3`, read-only, from
+`~/Library/Application Support/kiro-cli/data.sqlite3` on macOS (`~/.local/share/kiro-cli/data.sqlite3`
+elsewhere), or from the file `--kiro-db` names. The environment variable `TCR_KIRO_AUTH` names a JSON file
+of the same shape (`{"token": {…}, "registration": {…}, "profile": {"arn": …}}`) to read instead,
+for a machine without `sqlite3`. The row is a Kiro account (`provider: kiro`) named
+`kiro-<last 6 characters of the profile id>` unless `--name` says otherwise; its identity is the
+profile ARN, so importing the same profile again updates that row in place. A logged-out
+kiro-cli, a missing database and a missing `sqlite3` each end in one line saying what to do,
+with nothing written. `tcr login --account <a Kiro account>` is refused and names this command.
+
+Point kiro-cli at the proxy, and back:
+
+```bash
+kiro-cli settings api.krs.service '{"endpoint":"http://127.0.0.1:3456","region":"us-east-1"}'
+kiro-cli settings api.cps.service '{"endpoint":"http://127.0.0.1:3456","region":"us-east-1"}'
+kiro-cli settings api.codewhisperer.service '{"endpoint":"http://127.0.0.1:3456","region":"us-east-1"}'
+
+kiro-cli settings --delete api.krs.service
+kiro-cli settings --delete api.cps.service
+kiro-cli settings --delete api.codewhisperer.service
+```
+
+[Troubleshooting](troubleshooting.md#a-kiro-account-says-it-needs-sign-in) has what goes wrong.
 
 ### `--codex`: a Codex login of tcr's own
 

@@ -122,6 +122,7 @@ and any `chatgpt.com` entry you added to `NO_PROXY`. Every file `tcr` keeps is l
 ```sh
 tcr login          # PKCE browser flow, once per account you want in the pool
 tcr login --codex  # the same for a Codex (ChatGPT) account, for codex through the pool
+tcr login --from-kiro  # import the kiro-cli login, for kiro-cli through the pool (docs/cli.md)
 tcr                # start the proxy with the live TUI (q quits)
 tcr run -- <args>  # launch Claude Code already pointed at the proxy
 ```

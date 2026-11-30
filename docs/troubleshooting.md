@@ -235,6 +235,27 @@ TcrBar's, update TcrBar. The check never warns about the `tcr` running it, and s
 that does not answer within five seconds or whose version it cannot read, so a missing warning
 is not proof that every `tcr` is current: a `tcr` anywhere else is not looked for.
 
+## A Kiro account says it needs sign-in
+
+Kiro rows serve `kiro-cli`, which you point at the proxy with three settings
+([`cli.md`](cli.md#--from-kiro-importing-the-login-kiro-cli-already-has) has the commands, and the
+`--delete` that reverts them). Three things follow.
+
+**tcr down means kiro-cli down.** With the settings in place every kiro-cli call goes to
+`127.0.0.1:3456`, so while the proxy is stopped, or restarting, those calls fail. Delete the three
+settings to use kiro-cli directly again.
+
+**An expired login.** tcr refreshes a Kiro access token itself, against AWS SSO OIDC, with the
+client kiro-cli registered. When AWS rejects that refresh (`invalid_grant`, `expired_token`,
+`invalid_client` or a 401) the row goes to `LOGIN` and its `loginError` in `tcr status --json`
+reads `Kiro sign-in expired — run kiro-cli login, then tcr login --from-kiro`. Run those two
+commands. tcr has no sign-in of its own for Kiro, and `tcr login --account` refuses a Kiro row.
+tcr does not write a refreshed token back to kiro-cli's database, so the two logins can drift apart.
+
+**No credit meter.** A company (IAM Identity Center) login may report no credit meter. The card
+says `No credit meter for this login`, and the account is served while it answers, with no
+figure to hold it to. That is not a failure.
+
 ## `tcr login --codex` cannot find codex
 
 ```
