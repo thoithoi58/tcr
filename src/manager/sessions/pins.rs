@@ -93,6 +93,20 @@ impl Manager {
             .map(|&(index, _)| index)
     }
 
+    /// Drop `key`'s pin, so its next request is placed afresh: a Kiro conversation whose move
+    /// to another account was refused is not held to that account.
+    pub fn unpin(&self, key: u64) {
+        let removed = self
+            .affinity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&key)
+            .is_some();
+        if removed {
+            self.mark_affinity_dirty();
+        }
+    }
+
     /// The pin map as persistable records — each live pin's index replaced by the
     /// identity of the account at that index.
     ///

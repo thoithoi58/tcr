@@ -133,6 +133,9 @@ pub struct Usage {
     /// Anthropic's banked resets (the payload's `cedar_ember` block), `None` when the block
     /// was absent or unreadable. A Codex probe leaves it `None` and is never read for it.
     pub claude_resets: Option<crate::records::claude_resets::ClaudeResetBank>,
+    /// What a Kiro probe said beyond its bucket ([`crate::records::kiro_probe::KiroProbeFacts`]);
+    /// `None` on every other provider's reading.
+    pub kiro: Option<crate::records::kiro_probe::KiroProbeFacts>,
 }
 
 /// Why a probe failed. `status` carries the HTTP code when there was one — the
@@ -274,6 +277,7 @@ pub fn usage_from_payload(data: &Value) -> Usage {
         extra_usage_usd: parse_extra_usage_usd(data),
         codex: None,
         claude_resets: crate::records::claude_resets::parse(data.get("cedar_ember")),
+        kiro: None,
     }
 }
 
@@ -342,6 +346,8 @@ pub struct ProbeCredential {
     pub provider: crate::base::provider::Provider,
     pub access_token: String,
     pub account_id: Option<String>,
+    /// A Kiro row's profile ARN, which its usage read names; `None` for every other provider.
+    pub profile_arn: Option<String>,
 }
 
 /// Abstraction over "turn an account's credential into usage", so the probe loop can be
@@ -368,6 +374,9 @@ pub struct LiveUsageProber {
     codex_base: String,
     /// The full Anthropic usage URL, query included: production's, or a test's stub.
     anthropic_usage_url: String,
+    /// `kiroUpstream`: one origin replacing every Kiro host, for a test's stub. `None` probes
+    /// the management host of the profile ARN's region.
+    kiro_base: Option<String>,
 }
 
 impl LiveUsageProber {
@@ -382,7 +391,15 @@ impl LiveUsageProber {
                 .log_warn("building the usage probe HTTP client"),
             codex_base: crate::base::provider::CODEX_UPSTREAM.to_string(),
             anthropic_usage_url: format!("{USAGE_URL}{USAGE_QUERY}"),
+            kiro_base: None,
         }
+    }
+
+    /// Probe Kiro accounts at `base` (the configured `kiroUpstream`) instead of their region's
+    /// management host.
+    pub fn with_kiro_base(mut self, base: Option<String>) -> Self {
+        self.kiro_base = base;
+        self
     }
 
     /// Probe Anthropic accounts under `base` instead of `api.anthropic.com`, for a test's stub.
@@ -428,14 +445,39 @@ impl UsageProber for LiveUsageProber {
                     async move { fetch_usage_at(&client, &credential.access_token, &url).await },
                 )
             }
-            // Kiro usage is wired in a later task; never send its bearer to the Codex origin.
-            crate::base::provider::Provider::Kiro => Box::pin(async {
-                Err(ProbeError {
-                    status: None,
-                    message: "the Kiro usage probe is not wired yet".to_owned(),
-                    retry_after_secs: None,
+            // Kiro: `GetUsageLimits` on the management host of the row's own profile region.
+            crate::base::provider::Provider::Kiro => {
+                let Some(arn) = credential.profile_arn else {
+                    return Box::pin(async {
+                        Err(ProbeError {
+                            status: None,
+                            message: "a Kiro row with no profile ARN has no credit meter to read"
+                                .to_owned(),
+                            retry_after_secs: None,
+                        })
+                    });
+                };
+                let origin = self.kiro_base.clone().unwrap_or_else(|| {
+                    let region =
+                        crate::base::provider::kiro_arn_region(&arn).unwrap_or("us-east-1");
+                    format!(
+                        "https://{}",
+                        crate::base::provider::kiro_host(
+                            crate::records::kiro_probe::KIRO_USAGE_TARGET,
+                            region
+                        )
+                    )
+                });
+                Box::pin(async move {
+                    crate::records::kiro_probe::fetch_usage(
+                        &client,
+                        &origin,
+                        &credential.access_token,
+                        &arn,
+                    )
+                    .await
                 })
-            }),
+            }
             crate::base::provider::Provider::Codex => {
                 let base = self.codex_base.clone();
                 Box::pin(async move {
@@ -573,21 +615,27 @@ impl ProbeStatus {
 mod tests {
     use super::*;
 
-    /// A Kiro probe is refused without any I/O: the Codex origin never sees its bearer.
+    /// A Kiro probe goes to the Kiro origin, never the Codex one: the Codex stub sees no
+    /// connection even when the Kiro origin is unreachable.
     #[tokio::test]
-    async fn kiro_probe_makes_no_request() {
+    async fn kiro_probe_never_reaches_the_codex_origin() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let prober = LiveUsageProber::new().with_codex_base(base);
+        let prober = LiveUsageProber::new()
+            .with_codex_base(base)
+            .with_kiro_base(Some("http://127.0.0.1:9".to_owned()));
         let credential = ProbeCredential {
             provider: crate::base::provider::Provider::Kiro,
             access_token: "kiro-access-1".to_owned(),
             account_id: None,
+            profile_arn: Some(
+                "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE".to_owned(),
+            ),
         };
-        let error = prober.probe(credential).await.expect_err("refused");
-        assert!(error.message.contains("Kiro"));
+        let error = prober.probe(credential).await.expect_err("unreachable");
+        assert!(error.message.contains("kiro"), "{}", error.message);
         let accepted = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
-        assert!(accepted.is_err(), "the stub origin saw a connection");
+        assert!(accepted.is_err(), "the Codex origin saw a connection");
     }
 
     #[tokio::test]

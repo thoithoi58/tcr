@@ -34,6 +34,7 @@ impl UsageProber for CountingProber {
                 extra_usage_usd: None,
                 codex: None,
                 claude_resets: None,
+                kiro: None,
             })
         })
     }

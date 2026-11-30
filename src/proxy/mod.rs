@@ -5265,12 +5265,59 @@ async fn handle_request(
                 Provider::Codex | Provider::Anthropic => {
                     manager.update_quota_serving(&in_flight, &up_headers, status.as_u16());
                 }
-                // Kiro carries no quota headers (wired in a later task).
+                // Kiro carries no quota headers; its credits are read by its usage probe.
                 Provider::Kiro => {}
             }
             // Any non-429 is live proof a rate-limit hold no longer binds.
             if status.as_u16() != 429 {
                 manager.clear_rate_limited(idx);
+            }
+
+            // Kiro: a conversation is "moved" when this account is not the one it was pinned to
+            // as the request arrived. Out of credits (402) holds the account to its credit reset
+            // and moves the turn on; a 400 on a moved conversation goes back to the client.
+            let kiro_moved = session_pin.is_some_and(|pin| pin != idx);
+            match provider {
+                Provider::Kiro if status == StatusCode::PAYMENT_REQUIRED => {
+                    tracing::info!(
+                        account = account_name.as_deref().unwrap_or("?"),
+                        account_index = idx,
+                        "Kiro 402: out of credits, holding the account and rotating"
+                    );
+                    manager.mark_kiro_out_of_credits(idx);
+                    break 'attempt Step::Rotate;
+                }
+                Provider::Kiro if status == StatusCode::BAD_REQUEST && kiro_moved => {
+                    let body = tokio::time::timeout(
+                        Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                        read_capped_body(resp.bytes_stream(), MAX_BODY_BYTES),
+                    )
+                    .await;
+                    let Ok(Ok(body)) = body else {
+                        break 'attempt Step::Answer(
+                            ClientError::new(
+                                StatusCode::BAD_GATEWAY,
+                                ErrorKind::Proxy,
+                                "Failed to read the upstream Kiro refusal.",
+                            )
+                            .respond(provider),
+                        );
+                    };
+                    log_upstream_error_body(idx, account_name.as_deref(), status, &body);
+                    break 'attempt Step::Answer(
+                        kiro_moved_refusal(&manager, session_key, status, &up_headers, &body)
+                            .unwrap_or_else(|| {
+                                build_response(
+                                    status,
+                                    &up_headers,
+                                    Body::from(body),
+                                    ServedBy::PooledAccount,
+                                )
+                            }),
+                    );
+                }
+                Provider::Kiro => {}
+                Provider::Anthropic | Provider::Codex => {}
             }
 
             // 401 → force-refresh once, then retry the SAME account with the fresh
@@ -5377,7 +5424,7 @@ async fn handle_request(
                 let body_cap = match provider {
                     Provider::Anthropic => RATE_LIMIT_BODY_CAP,
                     Provider::Codex => MAX_BODY_BYTES,
-                    // Kiro: its 403 handling is wired in Task 7; forwarded like Codex's.
+                    // Kiro: a moved conversation's refusal is forwarded whole.
                     Provider::Kiro => MAX_BODY_BYTES,
                 };
                 let body = if let Ok(Ok(body)) = tokio::time::timeout(
@@ -5436,8 +5483,18 @@ async fn handle_request(
                             });
                         }
                     }
-                    // Kiro: its own 403 reading is wired in Task 7; until then the plain refusal.
-                    Provider::Kiro => {}
+                    // Kiro: a moved conversation the new account refuses goes back to the
+                    // client, unpinned, rather than walking the pool; any other 403 is the plain
+                    // refusal below.
+                    Provider::Kiro => {
+                        if kiro_moved
+                            && let Some(body) = body.as_deref()
+                            && let Some(answer) =
+                                kiro_moved_refusal(&manager, session_key, status, &up_headers, body)
+                        {
+                            break 'attempt Step::Answer(answer);
+                        }
+                    }
                     Provider::Anthropic => {}
                 }
                 tracing::warn!(
@@ -5507,148 +5564,163 @@ async fn handle_request(
                 // Those measurements are Anthropic's (`?beta=true`, `unified-status`), and no
                 // Codex request or 429 carries either, so a Codex 429 never takes this branch:
                 // it would forward every one with no account held. Codex's arm is below.
-                match provider {
-                    Provider::Anthropic
-                        if is_request_scoped_429(
-                            &path_and_query,
-                            &up_headers,
-                            !rejections.is_empty(),
-                        ) =>
-                    {
-                        tracing::warn!(
-                            account = account_name.as_deref().unwrap_or("?"),
-                            account_index = idx,
-                            path = %path_and_query,
-                            "upstream 429 with no quota guidance on a request without ?beta=true: \
-                             refused for the request, not the account, so it is forwarded and no \
-                             account is parked"
-                        );
-                        // Falls through to the terminal outcome below, which counts the
-                        // request, logs the body (`log_upstream_error_body`) and forwards it
-                        // verbatim, the same path a 400 or a spent 529 takes.
+                let request_scoped = match provider {
+                    Provider::Anthropic => {
+                        is_request_scoped_429(&path_and_query, &up_headers, !rejections.is_empty())
                     }
+                    Provider::Codex => false,
+                    // Kiro: a model-side 429 is read from its body below.
+                    Provider::Kiro => false,
+                };
+                if request_scoped {
+                    tracing::warn!(
+                        account = account_name.as_deref().unwrap_or("?"),
+                        account_index = idx,
+                        path = %path_and_query,
+                        "upstream 429 with no quota guidance on a request without ?beta=true: \
+                         refused for the request, not the account, so it is forwarded and no \
+                         account is parked"
+                    );
+                    // Falls through to the terminal outcome below, which counts the
+                    // request, logs the body (`log_upstream_error_body`) and forwards it
+                    // verbatim, the same path a 400 or a spent 529 takes.
+                } else {
                     // Every provider: the inner match below decides per provider.
-                    _ => {
-                        // Read the bounded body before deciding whether Codex refused quota. Some
-                        // quota errors carry no reached-type header at all.
-                        let refusal_body = if let Ok(Ok(body)) = tokio::time::timeout(
-                            Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
-                            read_capped_body(resp.bytes_stream(), RATE_LIMIT_BODY_CAP),
-                        )
-                        .await
-                        {
-                            log_upstream_error_body(idx, account_name.as_deref(), status, &body);
-                            body
-                        } else {
-                            tracing::warn!(
-                                account_index = idx,
-                                "upstream 429 body could not be read within the cap"
+                    // Read the bounded body before deciding whether Codex refused quota. Some
+                    // quota errors carry no reached-type header at all.
+                    let refusal_body = if let Ok(Ok(body)) = tokio::time::timeout(
+                        Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                        read_capped_body(resp.bytes_stream(), RATE_LIMIT_BODY_CAP),
+                    )
+                    .await
+                    {
+                        log_upstream_error_body(idx, account_name.as_deref(), status, &body);
+                        body
+                    } else {
+                        tracing::warn!(
+                            account_index = idx,
+                            "upstream 429 body could not be read within the cap"
+                        );
+                        Bytes::new()
+                    };
+                    let retry_after = retry_after_raw.unwrap_or(60);
+                    // Codex quota bodies name the reset in Unix seconds; prefer it to header
+                    // windows, then retry-after, then the short default. Plain rate limits keep
+                    // their retry-after even when a response also carries window readings.
+                    match provider {
+                        Provider::Codex => {
+                            let clock = OffsetDateTime::now_utc();
+                            let refusal = crate::records::quota::CodexQuotaRefusal::parse(
+                                &up_headers,
+                                &refusal_body,
+                                clock,
                             );
-                            Bytes::new()
-                        };
-                        let retry_after = retry_after_raw.unwrap_or(60);
-                        // Codex quota bodies name the reset in Unix seconds; prefer it to header
-                        // windows, then retry-after, then the short default. Plain rate limits keep
-                        // their retry-after even when a response also carries window readings.
-                        match provider {
-                            Provider::Codex => {
-                                let clock = OffsetDateTime::now_utc();
-                                let refusal = crate::records::quota::CodexQuotaRefusal::parse(
-                                    &up_headers,
-                                    &refusal_body,
-                                    clock,
-                                );
-                                manager.update_quota_with_codex_refusal_serving(
-                                    &in_flight,
-                                    &up_headers,
-                                    429,
-                                    refusal.as_ref(),
-                                );
-                                let quota_refusal = refusal.is_some();
-                                let hold = refusal
-                                    .as_ref()
-                                    .and_then(|refusal| refusal.reset)
-                                    .map_or(retry_after, |reset| {
-                                        reset
-                                            .unix_timestamp()
-                                            .saturating_sub(clock.unix_timestamp())
-                                    });
-                                // A quota refusal is held and benched; a plain rate limit parks
-                                // on its timer, exactly as the Anthropic arm below parks one.
-                                let step = if quota_refusal {
-                                    manager.mark_codex_quota_limited(idx, hold);
-                                    Step::Rotate
-                                } else {
-                                    let count = ladder.retries_429(idx);
-                                    let jitter = i64::from(clock.nanosecond())
-                                        % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
-                                    match classify_transient_429(retry_after_raw, count, jitter) {
-                                        Transient429::InlineWait(wait) => {
-                                            ladder.spend_429_retry(idx);
-                                            tokio::time::sleep(Duration::from_secs(wait as u64))
-                                                .await;
-                                            break 'attempt Step::RetrySame;
-                                        }
-                                        Transient429::Park(wait) => {
-                                            manager.mark_rate_limited(idx, wait);
-                                            Step::Park
-                                        }
+                            manager.update_quota_with_codex_refusal_serving(
+                                &in_flight,
+                                &up_headers,
+                                429,
+                                refusal.as_ref(),
+                            );
+                            let quota_refusal = refusal.is_some();
+                            let hold = refusal.as_ref().and_then(|refusal| refusal.reset).map_or(
+                                retry_after,
+                                |reset| {
+                                    reset
+                                        .unix_timestamp()
+                                        .saturating_sub(clock.unix_timestamp())
+                                },
+                            );
+                            // A quota refusal is held and benched; a plain rate limit parks
+                            // on its timer, exactly as the Anthropic arm below parks one.
+                            let step = if quota_refusal {
+                                manager.mark_codex_quota_limited(idx, hold);
+                                Step::Rotate
+                            } else {
+                                let count = ladder.retries_429(idx);
+                                let jitter = i64::from(clock.nanosecond())
+                                    % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
+                                match classify_transient_429(retry_after_raw, count, jitter) {
+                                    Transient429::InlineWait(wait) => {
+                                        ladder.spend_429_retry(idx);
+                                        tokio::time::sleep(Duration::from_secs(wait as u64)).await;
+                                        break 'attempt Step::RetrySame;
                                     }
-                                };
-                                tracing::info!(
-                                    account_index = idx,
-                                    quota_refusal,
-                                    "Codex 429: holding the account and rotating"
-                                );
-                                break 'attempt step;
-                            }
-                            // Kiro: its 429 reading is wired in Task 7; until then the
-                            // generic no-guidance handling below.
-                            Provider::Kiro => {}
-                            Provider::Anthropic => {}
+                                    Transient429::Park(wait) => {
+                                        manager.mark_rate_limited(idx, wait);
+                                        Step::Park
+                                    }
+                                }
+                            };
+                            tracing::info!(
+                                account_index = idx,
+                                quota_refusal,
+                                "Codex 429: holding the account and rotating"
+                            );
+                            break 'attempt step;
                         }
-                        if !rejections.is_empty() {
-                            // A model-scoped rejection is recorded in the window the selector
-                            // already gates that model class on, NOT as an account-wide hold:
-                            // the account still serves every other model class, and the window
-                            // self-frees at its own reset (issue #178). A rejection any shared
-                            // scope reports is account-wide and still arms the hold — clamped
-                            // to `MAX_RATE_LIMIT_HOLD_SECONDS` by `mark_rate_limited`, whose
-                            // doc-comment explains why durable exhaustion must be carried by
-                            // the learned quota rather than by an unbounded hold.
-                            if rejections.contains(&UnifiedRejectionKind::FableWeekly) {
-                                manager.mark_model_weekly_rejected(idx, &up_headers);
+                        // Kiro: a 429 naming the model's capacity is about the model, not
+                        // this account, so it is forwarded with no hold and no move. Any
+                        // other parks the account for its `retry-after` (60s when absent)
+                        // and moves the turn on.
+                        Provider::Kiro => {
+                            if kiro::is_model_capacity_429(&refusal_body) {
+                                break 'attempt Step::Answer(build_response(
+                                    status,
+                                    &up_headers,
+                                    Body::from(refusal_body),
+                                    ServedBy::PooledAccount,
+                                ));
                             }
-                            if rejections
-                                .iter()
-                                .any(|kind| !matches!(kind, UnifiedRejectionKind::FableWeekly))
-                            {
-                                manager.mark_rate_limited(
-                                    idx,
-                                    jittered_quota_hold(retry_after, now.nanosecond()),
-                                );
-                            }
-                            break 'attempt Step::Rotate;
+                            manager.mark_rate_limited(idx, retry_after);
+                            tracing::info!(
+                                account_index = idx,
+                                retry_after,
+                                "Kiro 429: parking the account and rotating"
+                            );
+                            break 'attempt Step::Park;
                         }
-                        let count = ladder.retries_429(idx);
-                        // Desync the no-guidance un-park across accounts that tripped together;
-                        // derive the jitter from the loop clock so no `rand` dependency is needed.
-                        let jitter =
-                            i64::from(now.nanosecond()) % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
-                        match classify_transient_429(retry_after_raw, count, jitter) {
-                            Transient429::InlineWait(wait) => {
-                                ladder.spend_429_retry(idx);
-                                tokio::time::sleep(Duration::from_secs(wait as u64)).await;
-                                break 'attempt Step::RetrySame; // after the bounded wait
-                            }
-                            Transient429::Park(wait) => {
-                                manager.mark_rate_limited(idx, wait);
-                                // Benched AND re-admittable: a timer that expires on its own, so
-                                // the soft-wait above may take it back. The Codex arm above parks
-                                // its non-quota hold the same way; every other bench in this loop
-                                // is `Step::Rotate`, which is not re-admitted.
-                                break 'attempt Step::Park;
-                            }
+                        Provider::Anthropic => {}
+                    }
+                    if !rejections.is_empty() {
+                        // A model-scoped rejection is recorded in the window the selector
+                        // already gates that model class on, NOT as an account-wide hold:
+                        // the account still serves every other model class, and the window
+                        // self-frees at its own reset (issue #178). A rejection any shared
+                        // scope reports is account-wide and still arms the hold — clamped
+                        // to `MAX_RATE_LIMIT_HOLD_SECONDS` by `mark_rate_limited`, whose
+                        // doc-comment explains why durable exhaustion must be carried by
+                        // the learned quota rather than by an unbounded hold.
+                        if rejections.contains(&UnifiedRejectionKind::FableWeekly) {
+                            manager.mark_model_weekly_rejected(idx, &up_headers);
+                        }
+                        if rejections
+                            .iter()
+                            .any(|kind| !matches!(kind, UnifiedRejectionKind::FableWeekly))
+                        {
+                            manager.mark_rate_limited(
+                                idx,
+                                jittered_quota_hold(retry_after, now.nanosecond()),
+                            );
+                        }
+                        break 'attempt Step::Rotate;
+                    }
+                    let count = ladder.retries_429(idx);
+                    // Desync the no-guidance un-park across accounts that tripped together;
+                    // derive the jitter from the loop clock so no `rand` dependency is needed.
+                    let jitter = i64::from(now.nanosecond()) % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
+                    match classify_transient_429(retry_after_raw, count, jitter) {
+                        Transient429::InlineWait(wait) => {
+                            ladder.spend_429_retry(idx);
+                            tokio::time::sleep(Duration::from_secs(wait as u64)).await;
+                            break 'attempt Step::RetrySame; // after the bounded wait
+                        }
+                        Transient429::Park(wait) => {
+                            manager.mark_rate_limited(idx, wait);
+                            // Benched AND re-admittable: a timer that expires on its own, so
+                            // the soft-wait above may take it back. The Codex arm above parks
+                            // its non-quota hold the same way; every other bench in this loop
+                            // is `Step::Rotate`, which is not re-admitted.
+                            break 'attempt Step::Park;
                         }
                     }
                 }
@@ -6217,7 +6289,7 @@ async fn handle_request(
                     continue;
                 }
             }
-            // Kiro: a model refusal is read in Task 7.
+            // Kiro: its one model-side refusal, a capacity 429, is forwarded by the 429 arm.
             Provider::Kiro => {}
             Provider::Anthropic => {}
         }
@@ -8514,19 +8586,41 @@ fn exhausted_response(
     let retry_after = hint.retry_after;
     let advertised_retry_after = advertised_retry_after(&hint);
     match provider {
-        // Kiro: a 503 that names Kiro, never a Claude or Codex answer; Kiro has no quota hint
-        // to time a retry by until Task 7.
+        // Kiro: a 503 that names Kiro when the pool has no Kiro account, never a Claude or Codex
+        // answer; a 429 timed by the soonest hold when every Kiro account is held.
         Provider::Kiro => {
+            if provider_account_count == 0 {
+                tracing::warn!(
+                    provider = provider.as_str(),
+                    "no Kiro account can serve this request"
+                );
+                return ClientError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    ErrorKind::Proxy,
+                    "No usable Kiro account is available in tcr.",
+                )
+                .respond(provider);
+            }
             tracing::warn!(
                 provider = provider.as_str(),
                 account_count = provider_account_count,
-                "no Kiro account can serve this request"
+                retry_after,
+                advertised_retry_after,
+                "returning exhausted 429 to client"
             );
+            let when = match hint.free_at {
+                Some(at) => format!("The soonest frees at {}.", at_utc(at, now)),
+                None => "No account reports a reset time.".to_string(),
+            };
             return ClientError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                ErrorKind::Proxy,
-                "No usable Kiro account is available in tcr.",
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorKind::RateLimit,
+                format!(
+                    "All {provider_account_count} Kiro accounts in tcr are out of credits or \
+                     throttled. {when} Retry in {retry_after}s."
+                ),
             )
+            .retry_after(advertised_retry_after)
             .respond(provider);
         }
         Provider::Codex => {
@@ -8630,6 +8724,34 @@ fn exhausted_response(
         }
     }
     response
+}
+
+/// A moved Kiro conversation's refusal on its new account ([`kiro::refuses_moved_conversation`]):
+/// the session's pin is dropped and the upstream's answer goes to the client as it came. `None`
+/// when the refusal is some other one.
+fn kiro_moved_refusal(
+    manager: &Manager,
+    session_key: Option<u64>,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<Response> {
+    if !kiro::refuses_moved_conversation(headers, body) {
+        return None;
+    }
+    if let Some(key) = session_key {
+        manager.unpin(key);
+    }
+    tracing::warn!(
+        status = status.as_u16(),
+        "Kiro account refused a conversation moved from another account; returned to the client and unpinned"
+    );
+    Some(build_response(
+        status,
+        headers,
+        Body::from(Bytes::copy_from_slice(body)),
+        ServedBy::PooledAccount,
+    ))
 }
 
 /// The `retry-after` seconds an exhausted 429 puts on the wire.

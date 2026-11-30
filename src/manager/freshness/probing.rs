@@ -387,10 +387,17 @@ impl Manager {
             crate::base::provider::Provider::Kiro => None,
             crate::base::provider::Provider::Codex => self.codex_account_id(idx),
         };
+        let profile_arn = match provider {
+            crate::base::provider::Provider::Kiro => self.kiro_profile_arn(idx),
+            crate::base::provider::Provider::Anthropic | crate::base::provider::Provider::Codex => {
+                None
+            }
+        };
         Some(crate::records::probe::ProbeCredential {
             provider,
             access_token,
             account_id,
+            profile_arn,
         })
     }
 
@@ -438,7 +445,7 @@ impl Manager {
         match self.provider(idx) {
             Some(crate::base::provider::Provider::Anthropic) => {}
             Some(crate::base::provider::Provider::Codex) | None => return,
-            // Kiro's plan is not Anthropic's to answer either; Kiro quota lands in Task 7.
+            // Kiro's plan is not Anthropic's to answer either; its credits come from its own probe.
             Some(crate::base::provider::Provider::Kiro) => return,
         }
         let (already_known, token) = {
@@ -710,7 +717,7 @@ mod tests {
         });
         let expected_plan = match provider {
             crate::base::provider::Provider::Anthropic => "claude_team",
-            // Never called with Kiro: Kiro has no plan persistence yet (Task 7).
+            // Never called with Kiro: Kiro has no plan persistence.
             crate::base::provider::Provider::Kiro => "",
             crate::base::provider::Provider::Codex => {
                 account["organizationType"] = serde_json::json!("plus");

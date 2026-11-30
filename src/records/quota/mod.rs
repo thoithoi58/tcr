@@ -150,6 +150,10 @@ pub struct Quota {
     /// included (the claim names one). `None`: never read, or the last read carried no
     /// block. An ineligible answer is kept as one: unknown, not zero.
     pub claude_resets: Option<crate::records::claude_resets::ClaudeResetBank>,
+    /// Whether this Kiro row's login has a credit meter, from its last successful probe:
+    /// `Some(false)` for a login that answered `FEATURE_NOT_SUPPORTED`, `None` before any probe
+    /// answered and on every other provider's row.
+    pub kiro_metered: Option<bool>,
 }
 
 /// A generic view over "case-insensitive header name → value" so the same
@@ -557,8 +561,23 @@ impl Quota {
                     .map(crate::records::claude_resets::ClaudeResetBank::wire),
                 ..crate::records::stats::CodexFacts::default()
             },
-            // Kiro's facts are wired in a later task; it reports none of Codex's.
-            crate::base::provider::Provider::Kiro => crate::records::stats::CodexFacts::default(),
+            // Kiro: its one monthly credit window rides the weekly slot, or none when the login
+            // has no meter.
+            crate::base::provider::Provider::Kiro => {
+                let metered = self.kiro_metered == Some(true);
+                crate::records::stats::CodexFacts {
+                    quota_windows: self.kiro_metered.map(|metered| {
+                        if metered {
+                            vec!["sevenDay".to_string()]
+                        } else {
+                            Vec::new()
+                        }
+                    }),
+                    seven_day_window_minutes: metered
+                        .then_some(crate::records::kiro_probe::KIRO_CREDIT_WINDOW_MINUTES),
+                    ..crate::records::stats::CodexFacts::default()
+                }
+            }
             crate::base::provider::Provider::Codex => {
                 let windows = self.codex.windows();
                 crate::records::stats::CodexFacts {
@@ -637,6 +656,9 @@ impl Quota {
         // A Codex probe's facts (an Anthropic probe carries none). Its windows are the plan's
         // and outrank the headers' from now on (`CodexQuotaFacts::windows`); its spend control
         // is current; its credits stand until another reading reports them.
+        if let Some(facts) = usage.kiro {
+            self.kiro_metered = Some(facts.metered);
+        }
         if let Some(facts) = &usage.codex {
             self.codex.probed_windows = Some(facts.windows);
             self.codex.spend_control_reached = facts.spend_control_reached;

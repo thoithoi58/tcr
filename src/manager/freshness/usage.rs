@@ -693,6 +693,37 @@ impl Manager {
         }
     }
 
+    /// A Kiro 402 (out of credits): hold account `idx` until its credit window resets, when the
+    /// last probe reported a reset still ahead, else for [`KIRO_UNKNOWN_RESET_HOLD_SECONDS`],
+    /// after which the probe on its cadence reads the account again. Unclamped, unlike
+    /// [`Self::mark_rate_limited`]: credits come back at the monthly reset, not on a timer.
+    pub fn mark_kiro_out_of_credits(&self, idx: usize) {
+        self.mark_kiro_out_of_credits_at(idx, OffsetDateTime::now_utc());
+    }
+
+    /// [`Self::mark_kiro_out_of_credits`] on the caller's clock.
+    pub fn mark_kiro_out_of_credits_at(&self, idx: usize, now: OffsetDateTime) {
+        let mut accounts = self
+            .accounts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(account) = accounts.get_mut(idx) {
+            let until = account
+                .quota
+                .seven_day
+                .and_then(|window| window.reset)
+                .filter(|reset| *reset > now)
+                .map_or_else(
+                    || odt_to_ms(now) + KIRO_UNKNOWN_RESET_HOLD_SECONDS * 1000,
+                    odt_to_ms,
+                );
+            account.status = AccountStatus::Throttled;
+            account.rate_limited_until_ms = Some(until);
+            account.hold_cause = HoldCause::RateLimit;
+            tracing::info!(account = %account.name, until_ms = until, "Kiro account out of credits; held");
+        }
+    }
+
     /// Hold account `idx` out of rotation for [`REFUSED_HOLD_SECONDS`] after an
     /// upstream 403 refused our credential. Leaves the status `Active`: the
     /// terminal `Error` is wrong for a 403 (see the 403 arm in proxy.rs), and

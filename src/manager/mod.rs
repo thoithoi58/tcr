@@ -140,6 +140,10 @@ const REQUEST_LOG_CAPACITY: usize = 200;
 /// pinned out for hours with no live request to clear the hold (finding #5).
 const MAX_RATE_LIMIT_HOLD_SECONDS: i64 = 3600;
 
+/// How long a Kiro 402 holds an account whose credit reset is unknown (spec: one hour, then
+/// re-probe).
+const KIRO_UNKNOWN_RESET_HOLD_SECONDS: i64 = 3600;
+
 /// How long an upstream 403 holds the refused account out of rotation. Short on
 /// purpose: a 403 can be about one model or one request, not the whole account,
 /// so it must not bench a healthy account for long. Without any hold, though,

@@ -131,6 +131,7 @@ impl UsageProber for ScriptedProber {
                     extra_usage_usd: None,
                     codex: None,
                     claude_resets: None,
+                    kiro: None,
                 })
             } else {
                 Err(ProbeError {

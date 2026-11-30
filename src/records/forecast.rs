@@ -57,7 +57,7 @@ pub(crate) fn carries_ticks(provider: Provider, headers: &reqwest::header::Heade
         Provider::Codex => CODEX_TICK_HEADERS
             .iter()
             .any(|(utilization, _)| headers.contains_key(*utilization)),
-        // Kiro: no tick headers known yet, so no Kiro fit trains; its quota lands in Task 7.
+        // Kiro: no tick headers known yet, so no Kiro fit trains from headers; its probe readings fold in through `apply_usage`.
         Provider::Kiro => false,
     }
 }
@@ -118,7 +118,7 @@ pub(crate) fn header_ticks(
                 )
             }))
         }
-        // Kiro: unreachable through `carries_ticks` today; its readings land in Task 7.
+        // Kiro: unreachable through `carries_ticks`, which knows no Kiro tick header.
         Provider::Kiro => None,
         Provider::Codex => {
             // The parser owns primary/secondary length mapping and same-window merging.
@@ -521,7 +521,7 @@ mod response_header_tests {
                     ]
                 })
                 .collect(),
-            // Kiro has no tick headers yet (Task 7).
+            // Kiro has no tick headers.
             Provider::Kiro => vec![],
             Provider::Codex => [("primary", 10080, 604_800), ("secondary", 300, 18_000)]
                 .into_iter()
@@ -1421,7 +1421,7 @@ mod kiro_tick_tests {
         headers
     }
 
-    /// Kiro has no tick headers yet (Task 7), so Codex's names never train a Kiro fit.
+    /// Kiro has no tick headers, so Codex's names never train a Kiro fit.
     #[test]
     fn kiro_never_reads_codex_tick_headers() {
         let headers = codex_headers();

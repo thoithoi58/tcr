@@ -133,6 +133,7 @@ async fn status_check_counts_an_enabled_codex_rows_failed_probe() {
                         extra_usage_usd: None,
                         codex: None,
                         claude_resets: None,
+                        kiro: None,
                     }),
                     Provider::Codex => Err(crate::records::probe::ProbeError {
                         status: Some(401),

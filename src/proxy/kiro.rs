@@ -82,3 +82,27 @@ pub(crate) fn swap_profile_arn_in_query(query: &str, arn: &str) -> String {
         .collect::<Vec<_>>()
         .join("&")
 }
+
+/// Whether a 400/403 refuses the conversation itself (`ValidationException`, or
+/// `AccessDeniedException`), by its `x-amzn-errortype` header or its body: what a Kiro account
+/// is expected to answer a conversation another account started.
+pub(crate) fn refuses_moved_conversation(headers: &HeaderMap, body: &[u8]) -> bool {
+    let header = headers
+        .get("x-amzn-errortype")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    ["ValidationException", "AccessDeniedException"]
+        .iter()
+        .any(|kind| header.contains(kind) || contains(body, kind.as_bytes()))
+}
+
+/// Whether a 429 is about the model's capacity, not the account (`INSUFFICIENT_MODEL_CAPACITY`).
+pub(crate) fn is_model_capacity_429(body: &[u8]) -> bool {
+    contains(body, b"INSUFFICIENT_MODEL_CAPACITY")
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}

@@ -220,7 +220,9 @@ impl Manager {
     /// Convenience constructor for the real binary (live OAuth refresher + live
     /// usage prober).
     pub fn with_live_refresher(config: Config, config_path: Option<PathBuf>) -> Arc<Self> {
-        let prober = LiveUsageProber::new().with_codex_base(config.codex_upstream.clone());
+        let prober = LiveUsageProber::new()
+            .with_codex_base(config.codex_upstream.clone())
+            .with_kiro_base(config.kiro_upstream.clone());
         Self::new(
             config,
             Arc::new(LiveRefresher::new()),

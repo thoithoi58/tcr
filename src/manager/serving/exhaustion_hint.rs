@@ -162,7 +162,7 @@ impl Manager {
             Some(crate::base::provider::Provider::Codex) => {
                 Some(self.codex_candidate_indices(only, group))
             }
-            // Kiro has no pool-wide hint yet (wired in a later task).
+            // Kiro: no candidate fold; the provider filter below narrows to Kiro rows.
             Some(crate::base::provider::Provider::Kiro) => None,
             Some(crate::base::provider::Provider::Anthropic) | None => None,
         };
