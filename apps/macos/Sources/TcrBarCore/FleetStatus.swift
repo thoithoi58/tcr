@@ -3012,9 +3012,15 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
                 + "no sweep will."
         }
         if isRejected {
-            if provider == .codex { return CodexCardFacts.stateHelp(self, now: Date()) }
-            return "Anthropic has rejected this account, so the router will never "
-                + "select it however healthy its quota looks."
+            switch provider {
+            case .anthropic:
+                return "Anthropic has rejected this account, so the router will never "
+                    + "select it however healthy its quota looks."
+            case .codex: return CodexCardFacts.stateHelp(self, now: Date())
+            case .kiro:
+                return "Kiro refused this account, so the router will not select it "
+                    + "however healthy its quota looks."
+            }
         }
         if !hasQuotaEvidence {
             return "Nothing has been measured about this account yet — not a zero "

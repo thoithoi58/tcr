@@ -624,7 +624,7 @@ struct FleetView: View {
         if case .loaded(let fleet) = poller.state {
             AccountHoverCardContent(
                 row: row, now: Date(), snapshotMode: snapshotMode,
-                namesProvider: fleet.holdsCodex,
+                namesProvider: fleet.holdsMultipleProviders,
                 reset: cardReset(row.account, in: fleet)
             ) {
                 v4AccountRow(row.account, in: fleet, actionsOnly: true)
