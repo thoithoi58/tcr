@@ -2478,12 +2478,17 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// account would sit unmeasured forever and never count as capacity. Only
     /// a successful probe stores the empty list, and a failed, timed-out or
     /// rate-limited probe leaves it in place, the same way it leaves a Claude
-    /// row's last bar, so the same `hasBeenProbed` test decides both. Only a
-    /// Codex row carries ``quotaWindows``, so no Claude row's answer moves.
+    /// row's last bar, so the same `hasBeenProbed` test decides both. A Kiro
+    /// login with no credit meter is the same case, and the same evidence. A
+    /// Claude row never carries an empty list, so no Claude row's answer moves.
     public var hasQuotaEvidence: Bool {
-        (quota != nil && probeStatus.hasBeenProbed)
-            // Task 10: a probed Kiro row with no meter (`[]`) is evidence too.
-            || (provider == .codex && quotaWindows == [] && probeStatus.hasBeenProbed)
+        guard probeStatus.hasBeenProbed else { return false }
+        if quota != nil { return true }
+        switch provider {
+        case .anthropic: return false
+        case .codex: return quotaWindows == []
+        case .kiro: return quotaWindows == []
+        }
     }
 
     /// In rotation *and* known to have headroom.
@@ -2531,7 +2536,13 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// at all. A window the plan does not report is not a reading nobody took; it does
     /// not exist, and the row would claim it does.
     public var reportedWindows: [QuotaWindow] {
-        guard let quotaWindows else { return [.fiveHour, .sevenDay] }
+        guard let quotaWindows else {
+            switch provider {
+            case .anthropic, .codex: return [.fiveHour, .sevenDay]
+            // A Kiro login has one credit meter at most, so an unprobed one draws one row.
+            case .kiro: return [.sevenDay]
+            }
+        }
         var windows: [QuotaWindow] = []
         for kind in quotaWindows {
             let window: QuotaWindow = kind == .fiveHour ? .fiveHour : .sevenDay
@@ -2591,19 +2602,26 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// Not a Claude card, though it draws the same button: reserving it there would
     /// move every signed-out Claude card's name, which the Claude panel keeps as it is.
     public var reservesReloginInNameRow: Bool {
-        // A Kiro card draws no Re-login button yet (Task 10).
-        provider == .codex && health == .needsRelogin
+        switch provider {
+        case .anthropic: return false
+        case .codex: return health == .needsRelogin
+        case .kiro: return health == .needsRelogin
+        }
     }
 
-    /// `"5h"`, `"7d"`, or the length a Codex plan reported for that slot (`"30d"`).
+    /// `"5h"`, `"7d"`, or the length a Codex plan or a Kiro credit meter reported for
+    /// that slot (`"30d"`).
     ///
-    /// Only a Codex row reads its window's length: a Claude row's labels are fixed, and
-    /// a row whose length is not on the wire keeps the fixed label too, as every row
-    /// drew before lengths were reported.
+    /// A Claude row's labels are fixed, and a row whose length is not on the wire keeps
+    /// the fixed label too, as every row drew before lengths were reported.
     public func windowLabel(for window: QuotaWindow) -> String {
         let fixed = window == .fiveHour ? "5h" : "7d"
-        // Task 10: a Kiro row reads its meter's length (`43200` minutes, `30d`) too.
-        guard provider == .codex else { return fixed }
+        switch provider {
+        case .anthropic: return fixed
+        case .codex: break
+        // A Kiro credit meter rides the weekly slot with its own length (43200 minutes).
+        case .kiro: break
+        }
         let minutes = window == .fiveHour ? fiveHourWindowMinutes : sevenDayWindowMinutes
         guard let minutes, minutes > 0 else { return fixed }
         return QuotaFormat.windowLabel(minutes: minutes)
@@ -3056,6 +3074,8 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// them with, and says first when that is one window (`weekly window only`) or
     /// none (`no usage windows reported`), so a listener does not wait for a 5-hour
     /// reading that does not exist. Its credits come last, as the card shows them.
+    /// A Kiro card speaks its one credit meter by its length (`30d window only`), or
+    /// says it has none (`no credit meter for this login`).
     public func cardSummaryLabel(
         now: Date, isControl: Bool = false, namesProvider: Bool = false
     ) -> String {
@@ -3074,17 +3094,25 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
             (label: "5h", value: fiveHour, state: fiveHourState, reset: fiveHourResetAtMs),
             (label: "7d", value: sevenDay, state: sevenDayState, reset: sevenDayResetAtMs),
         ]
+        let reported = reportedWindows
         switch provider {
         case .anthropic: break
-        // Both report their windows on the wire (`quotaWindows`); a Claude card keeps its fixed two.
-        case .codex, .kiro:
-            let reported = reportedWindows
+        case .codex:
             if reported == [.sevenDay] {
                 let label = windowLabel(for: .sevenDay)
                 parts.append(label == "7d" ? "weekly window only" : "\(label) window only")
             } else if reported.isEmpty {
                 parts.append("no usage windows reported")
             }
+        case .kiro:
+            if reported.isEmpty {
+                parts.append(KiroCardFacts.noMeterLine.lowercased())
+            } else {
+                parts.append("\(windowLabel(for: .sevenDay)) window only")
+            }
+        }
+        // Codex and Kiro report their windows on the wire; a Claude card keeps its fixed two.
+        if provider != .anthropic {
             windows = reported.map { window in
                 window == .fiveHour
                     ? (

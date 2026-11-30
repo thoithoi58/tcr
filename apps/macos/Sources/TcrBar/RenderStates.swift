@@ -310,6 +310,9 @@ enum RenderStates {
             ),
             // A Codex account before its first probe: unmeasured, both rows empty.
             ("25e-codex-unmeasured", .loaded(fleet(unmeasuredCodexJSON)), false, nil),
+            // A Claude account beside two Kiro accounts, kept open: the Kiro section head,
+            // a metered card's one `30d` row, and the no-meter line. See ``kiroCardsJSON``.
+            ("27-kiro-cards", .loaded(fleet(kiroCardsJSON)), false, nil),
             // Every canonical row as the tab draws it, one line each, nothing pinned.
             ("25g-codex-lines", .loaded(fleet(codexScene(CanonicalCodexRow.allCases))), false, nil),
             // The same lines, with the signed-out Codex account's hover card showing.
@@ -798,6 +801,8 @@ enum RenderStates {
             return KeptOpenCards(CanonicalCodexRow.allCases.map(\.rawValue))
         case "25e-codex-unmeasured":
             return KeptOpenCards(["lee@example.com/codex"])
+        case "27-kiro-cards":
+            return KeptOpenCards(["alice@example.com/kiro", "bob@example.com/kiro"])
         case "25i-codex-reset-row":
             return KeptOpenCards([CanonicalCodexRow.bob, .dana, .carol].map(\.rawValue))
         case "25k-claude-reset-row":
@@ -5486,6 +5491,21 @@ extension RenderStates {
             + account(
                 "lee@example.com/codex", quota: "null", state: "ok", probe: "never",
                 usage: "null", plan: "ChatGPT Plus", provider: "codex")
+            + "]"
+    }
+
+    /// Scene `27-kiro-cards`: a Claude account, a Kiro login with a 30-day credit meter a
+    /// quarter used, and a Kiro login with no meter at all, as `tcr status --json` sends them.
+    private static var kiroCardsJSON: String {
+        "["
+            + account("carol@example.com", quota: "0.3", state: "ok", plan: "Max 5x") + ","
+            + account(
+                "alice@example.com/kiro", quota: "0.25", state: "ok", fiveHour: "null",
+                sevenDayResetInMinutes: 20_000, provider: "kiro",
+                extra: ["quotaWindows": ["sevenDay"], "sevenDayWindowMinutes": 43_200]) + ","
+            + account(
+                "bob@example.com/kiro", quota: "null", state: "ok", provider: "kiro",
+                extra: ["quotaWindows": [String]()])
             + "]"
     }
 

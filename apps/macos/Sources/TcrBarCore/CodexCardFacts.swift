@@ -34,7 +34,12 @@ public enum CodexCardFacts {
 
     /// The minimum space the card reserves for quota rows; no extra window is drawn.
     public static func reservedQuotaRows(_ account: Account) -> Int {
-        account.provider == .codex ? 2 : 0  // Task 10: the Kiro card's rows.
+        switch account.provider {
+        case .anthropic: return 0
+        case .codex: return 2
+        // A Kiro card always draws exactly one line, its meter's row or the no-meter line.
+        case .kiro: return 0
+        }
     }
 
     /// Whether this Codex row offers a reset: the menu's "Redeem reset" and the card's
@@ -66,7 +71,7 @@ public enum CodexCardFacts {
         _ account: Account, now: Date, timeZone: TimeZone = .current,
         home: String = HomePath.current
     ) -> String? {
-        // Task 10: a Kiro card's state help comes from KiroCardFacts.
+        // ChatGPT's words; a Kiro card's are KiroCardFacts.stateHelp.
         guard account.provider == .codex else { return nil }
         let help = stateCauseHelp(account, now: now, timeZone: timeZone, home: home)
         guard account.tokenSyncPending && account.health != .needsRelogin else { return help }
@@ -261,7 +266,7 @@ public enum CodexCardFacts {
     /// The one mute line a Codex card draws in place of its rows when the plan reports
     /// no usage window at all, with its credits, and its help. `nil` on every other row.
     public static func noWindowsLine(_ account: Account) -> (text: String, help: String)? {
-        // Task 10: Kiro's no-meter line is KiroCardFacts.noMeterLine.
+        // A ChatGPT plan's line; a Kiro login's is KiroCardFacts.noMeter.
         guard account.provider == .codex, account.quotaWindows == [] else { return nil }
         var text = "No usage windows reported"
         if let credits = creditsText(account) { text += " · \(credits)" }
@@ -296,7 +301,7 @@ public enum CodexCardFacts {
     public static func tail(_ account: Account, window: Account.QuotaWindow)
         -> (text: String, help: String)?
     {
-        // Task 10: the Kiro card's tail.
+        // Codex output tokens; a Kiro card's tail is KiroCardFacts.tail.
         guard account.provider == .codex, let usage = account.usage else { return nil }
         let own = window == .fiveHour ? usage.window : usage.sevenDayWindow
         let bucket = own ?? usage.today

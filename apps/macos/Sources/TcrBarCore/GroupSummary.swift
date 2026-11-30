@@ -47,8 +47,19 @@ public struct GroupSummary: Equatable, Sendable, Identifiable {
     /// How many of ``memberCount`` are Claude accounts.
     public var claudeMemberCount: Int { memberCount - codexMemberCount - kiroMemberCount }
 
-    /// Whether the group holds accounts of both providers.
-    public var spansBothProviders: Bool { codexMemberCount > 0 && claudeMemberCount > 0 }
+    /// Whether the group holds accounts of more than one provider.
+    public var spansMultipleProviders: Bool {
+        [claudeMemberCount, codexMemberCount, kiroMemberCount].filter { $0 > 0 }.count > 1
+    }
+
+    /// `1 Claude, 1 Codex, 1 Kiro`: Claude's count always, then each other provider with a
+    /// member, so a group of Claude and Codex reads as it always did.
+    public var membersByProvider: String {
+        var parts = ["\(claudeMemberCount) Claude"]
+        if codexMemberCount > 0 { parts.append("\(codexMemberCount) Codex") }
+        if kiroMemberCount > 0 { parts.append("\(kiroMemberCount) Kiro") }
+        return parts.joined(separator: ", ")
+    }
 
     /// Every group name any account in `accounts` carries, each summarised
     /// once. Sorted by name so the pane's row order is stable across polls —

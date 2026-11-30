@@ -226,10 +226,9 @@ final class CodexSignInCopyTests: XCTestCase {
         XCTAssertEqual(CodexSignInCopy.rotationScope, "Claude accounts only")
     }
 
-    /// A group with a Codex member counts each provider, and its help says what reserving
-    /// it does to those members.
+    /// A group with a Codex member says what reserving it does to those members. Its
+    /// per-provider count is ``GroupSummary/membersByProvider`` (GroupSummaryTests).
     func testTheGroupsMembersLineAndHelp() {
-        XCTAssertEqual(CodexSignInCopy.groupMembers(claude: 2, codex: 1), "Members: 2 Claude, 1 Codex")
         XCTAssertEqual(
             CodexSignInCopy.groupReservedCodexHelp,
             "A Codex session cannot ask for a group, so while this group is reserved its Codex members serve nothing."

@@ -22,21 +22,50 @@ public struct CodexPresence: Equatable, Sendable {
     public var storedExecutable: String?
     /// `<codexHome>/auth.json` exists; existence only, never opened.
     public var hasLoginFile: Bool
+    /// Any Kiro row in the fleet, in any state.
+    public var fleetHoldsKiro: Bool
+    /// The `kiro-cli` this Mac resolves to (``resolveKiroCLI(environment:home:probe:)``).
+    public var kiroExecutable: String?
 
     public init(
         fleetHoldsCodex: Bool = false, codexExecutable: String? = nil,
-        codexHome: String? = nil, storedExecutable: String? = nil, hasLoginFile: Bool = false
+        codexHome: String? = nil, storedExecutable: String? = nil, hasLoginFile: Bool = false,
+        fleetHoldsKiro: Bool = false, kiroExecutable: String? = nil
     ) {
         self.fleetHoldsCodex = fleetHoldsCodex
         self.codexExecutable = codexExecutable
         self.codexHome = codexHome
         self.storedExecutable = storedExecutable
         self.hasLoginFile = hasLoginFile
+        self.fleetHoldsKiro = fleetHoldsKiro
+        self.kiroExecutable = kiroExecutable
     }
 
     /// Whether any one of the four sources says codex is on this Mac.
     public var isPresent: Bool {
         fleetHoldsCodex || codexExecutable != nil || codexHome != nil || storedExecutable != nil
+    }
+
+    /// Whether Add account… opens on the chooser: codex is here (``isPresent``), or Kiro is,
+    /// as a Kiro row in the fleet or `kiro-cli` on this Mac. Kiro is not part of
+    /// ``isPresent``, whose every other reader is about codex.
+    public var offersChooser: Bool {
+        isPresent || fleetHoldsKiro || kiroExecutable != nil
+    }
+
+    /// The first `kiro-cli` that runs on `PATH` or in the folders tcr itself is looked for
+    /// in (``TcrTool/searchDirectories(environment:home:)``), the same search codex's step 2
+    /// asks; `nil` when none does. Existence only: kiro-cli is never run.
+    public static func resolveKiroCLI(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        probe: Probe = .live
+    ) -> String? {
+        TcrTool.searchDirectories(
+            environment: environment, home: URL(fileURLWithPath: home, isDirectory: true)
+        )
+        .map { $0.appendingPathComponent("kiro-cli").path }
+        .first { probe.isExecutableFile($0) && !probe.isDirectory($0) }
     }
 
     /// The one line an empty fleet's banner draws under its detail, or `nil` for none.
@@ -208,7 +237,9 @@ public final class CodexPresenceController: ObservableObject {
     public init(
         initialPresence: CodexPresence? = nil,
         resolver: @escaping @Sendable () -> (CodexPresence, String?) = {
-            (CodexPresence.resolve(), TcrTool.bundledTcrWithoutCLI())
+            var presence = CodexPresence.resolve()
+            presence.kiroExecutable = CodexPresence.resolveKiroCLI()
+            return (presence, TcrTool.bundledTcrWithoutCLI())
         }
     ) {
         presence = initialPresence ?? .absent

@@ -128,6 +128,7 @@ struct PeersSettingsPane: View {
     /// names Claude (``PeersCodexCopy``), the Sharing head says where Codex requests
     /// go, and the lease picker offers Claude accounts only. A Claude-only fleet, or
     /// no fleet read yet, draws the pane as it always was.
+    /// Codex-only: the copy names Codex staying on this Mac; Kiro is not worded here yet.
     private var holdsCodex: Bool {
         dependencies.poller.state.loadedFleet?.holdsCodex == true
     }

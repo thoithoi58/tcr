@@ -38,14 +38,14 @@ extension Account {
     }
 
     /// The sign-in Re-login runs for this row: its own provider's, naming the row, so the
-    /// sign-in can refuse a browser that hands back a different account. `nil` on a Kiro
-    /// row, which this build cannot sign in yet.
+    /// sign-in can refuse a browser that hands back a different account. A Kiro row
+    /// re-imports kiro-cli's login (`tcr login --from-kiro --account <name>`), the only way
+    /// tcr gets a new Kiro token.
     public var reloginRequest: LoginRequest? {
         switch provider {
         case .anthropic: return .claude(account: name)
         case .codex: return .codex(account: name)
-        // Task 10: Kiro re-login is `tcr login --from-kiro`.
-        case .kiro: return nil
+        case .kiro: return .kiroImport(account: name)
         }
     }
 
@@ -106,10 +106,11 @@ public enum AccountActions {
         .removeFromGroup, .addToGroup, .deleteAccount, .exitStatement,
     ]
 
-    /// What works on a Kiro row: the provider-neutral items. Groups, re-login and the exit
-    /// line are left out until something on the row can say what they mean for Kiro.
+    /// What works on a Kiro row: the provider-neutral items, and Re-login, which re-imports
+    /// kiro-cli's login. Groups and the exit line are left out until something on the row
+    /// can say what they mean for Kiro.
     static let kiroRow: Set<AccountAction> = [
-        .toggleEnabled, .copyName, .copyAccessToken, .deleteAccount,
+        .toggleEnabled, .relogin, .copyName, .copyAccessToken, .deleteAccount,
     ]
 
     /// The first line of a group's submenu on a Codex row: why it offers no
@@ -161,9 +162,9 @@ public enum AccountActions {
             let parked = accounts.contains { ($0.parkedGroups ?? []).contains(group) }
             var title = parked ? "Unpark group “\(group)”" : "Park group “\(group)”"
             if let summary = GroupSummary.summarize(accounts).first(where: { $0.name == group }),
-                summary.spansBothProviders
+                summary.spansMultipleProviders
             {
-                title += " (\(summary.claudeMemberCount) Claude, \(summary.codexMemberCount) Codex)"
+                title += " (\(summary.membersByProvider))"
             }
             items.append(.park(title: title, parked: parked))
         }

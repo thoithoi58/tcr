@@ -209,7 +209,7 @@ final class StripPoolLineTests: XCTestCase {
         let anchors: [(file: String, text: String)] = [
             ("PanelV4/AccountsTabV4.swift", "pools: fleet.providerPools(now: now)"),
             ("PanelV4/FleetStripHeader.swift", "strip.pools"),
-            ("PanelV4/SummaryLine.swift", "fleet.holdsCodex"),
+            ("PanelV4/SummaryLine.swift", "fleet.holdsNonClaudeAccount"),
             ("PanelV4/SummaryLine.swift", "AccountsSummary.lines(fleet)"),
         ]
         for anchor in anchors {

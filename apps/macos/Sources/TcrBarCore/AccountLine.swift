@@ -293,12 +293,16 @@ extension Account {
     }
 
     /// `no usage windows`, across both meter slots of a Codex line whose plan has
-    /// said it reports no window at all; `nil` on every other line. Not before a
-    /// probe has said so: until then the row is unmeasured, like any other.
+    /// said it reports no window at all, and `no credit meter` on a Kiro line whose
+    /// login has none; `nil` on every other line. Not before a probe has said so:
+    /// until then the row is unmeasured, like any other.
     public var lineNoWindowsText: String? {
-        // Task 10: a Kiro line with no credit meter gets its own words.
-        guard provider == .codex, quotaWindows == [], hasQuotaEvidence else { return nil }
-        return "no usage windows"
+        guard quotaWindows == [], hasQuotaEvidence else { return nil }
+        switch provider {
+        case .anthropic: return nil
+        case .codex: return "no usage windows"
+        case .kiro: return "no credit meter"
+        }
     }
 
     /// The right of a waiting line, for the band it sits in. A live band has

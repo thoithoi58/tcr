@@ -60,7 +60,7 @@ public enum SessionsCodexCopy {
     /// both providers, where a row has to say which one it is. A Codex-only fleet needs no
     /// lead, and a Claude session never gets one, so its subtitle stays as it was.
     public static func subtitleLead(for session: Session, in fleet: Fleet) -> String? {
-        // Task 10 or later: a Kiro session's lead, once a mixed fleet with Kiro is worded.
+        // tcr reports no Kiro session yet (`src/proxy/served.rs` folds none), so none is led.
         guard session.provider == .codex, pools(fleet) == .mixed else { return nil }
         return "Codex"
     }
@@ -72,8 +72,8 @@ public enum SessionsCodexCopy {
         age == "now" ? age : "\(age) ago"
     }
 
-    /// The Sessions summary's numbers line, one clause group per pool, or `nil` for a fleet
-    /// with no Codex account, which keeps the line it always had.
+    /// The Sessions summary's numbers line, one clause group per pool, or `nil` for a
+    /// Claude-only fleet, which keeps the line it always had.
     ///
     /// The Claude group is figured over the Claude accounts and sessions alone, so no Codex
     /// request is ever counted as an unpriced Claude one: its burn rate, today's spend, the
@@ -84,7 +84,7 @@ public enum SessionsCodexCopy {
     /// use, and absent is not zero. Each group's first clause carries its pool's name. The
     /// fleet's tool errors close the line when there are any.
     public static func summaryClauses(_ fleet: Fleet) -> [String]? {
-        guard fleet.holdsCodex else { return nil }
+        guard fleet.holdsNonClaudeAccount else { return nil }
         var clauses: [String] = []
         if fleet.holdsAnthropic {
             let claude = pool(.anthropic, of: fleet)
@@ -95,13 +95,16 @@ public enum SessionsCodexCopy {
             group.append(accountRatio(claude))
             clauses += named("Claude", group)
         }
-        let codex = pool(.codex, of: fleet)
-        var group: [String] = []
-        if let tokens = fleet.todayOutputTokens(of: .codex) {
-            group.append("\(QuotaFormat.tokens(tokens)) tokens today")
+        // Kiro has no group: tcr records no Kiro session or token to count.
+        if fleet.holdsCodex {
+            let codex = pool(.codex, of: fleet)
+            var group: [String] = []
+            if let tokens = fleet.todayOutputTokens(of: .codex) {
+                group.append("\(QuotaFormat.tokens(tokens)) tokens today")
+            }
+            if !codex.sessions.isEmpty { group.append(accountRatio(codex)) }
+            clauses += named("Codex", group)
         }
-        if !codex.sessions.isEmpty { group.append(accountRatio(codex)) }
-        clauses += named("Codex", group)
         if fleet.toolsTotalErrors > 0 { clauses.append("\(fleet.toolsTotalErrors) err") }
         return clauses
     }
@@ -133,6 +136,7 @@ public enum SessionsCodexCopy {
     }
 
     private static func pools(_ fleet: Fleet) -> Pools {
+        // Codex's sessions and rollout files; Kiro has neither, so its fleets read as Claude's.
         guard fleet.holdsCodex else { return .claudeOnly }
         return fleet.holdsAnthropic ? .mixed : .codexOnly
     }

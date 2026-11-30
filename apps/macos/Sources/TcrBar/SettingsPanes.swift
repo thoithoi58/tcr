@@ -247,6 +247,7 @@ struct GeneralSettingsPane: View {
     }
 
     private func confirmRestart() {
+        // Names Codex sessions; Kiro conversations are pinned too, not yet named here.
         confirmProxyRestart(
             server: server, holdsCodex: poller.state.loadedFleet?.holdsCodex == true)
     }
@@ -423,6 +424,7 @@ struct GroupsRotationSettingsPane: View {
     /// "Claude accounts only" under the four rotation rows that only Claude
     /// accounts follow, on a fleet holding a Codex account; nothing on any other.
     private var claudeOnlyScope: String? {
+        // Whether Kiro rows follow these four rows is unverified, so the note keeps Codex's rule.
         poller.state.loadedFleet?.holdsCodex == true ? CodexSignInCopy.rotationScope : nil
     }
 
@@ -636,12 +638,11 @@ struct GroupsRotationSettingsPane: View {
                     : "Only sessions tagged with this group route here. \(readOnlyHint)")
 
             HStack(spacing: 6) {
-                // Each provider counted in a group with a Codex member; the header
-                // above keeps the total.
+                // Each provider counted in a group with a Codex or Kiro member; the
+                // header above keeps the total.
                 Text(
-                    group.codexMemberCount > 0
-                        ? CodexSignInCopy.groupMembers(
-                            claude: group.claudeMemberCount, codex: group.codexMemberCount)
+                    group.codexMemberCount > 0 || group.kiroMemberCount > 0
+                        ? "Members: \(group.membersByProvider)"
                         : "Members: \(group.memberCount)"
                 ).monospacedDigit()
                 Spacer()
@@ -821,6 +822,7 @@ struct GroupsRotationSettingsPane: View {
                 .opacity(showButtons ? 1 : 0)
                 .disabled(!showButtons)
             Button("Restart proxy") {
+                // Names Codex sessions; Kiro conversations are pinned too, not yet named here.
                 confirmProxyRestart(
                     server: dependencies.server,
                     holdsCodex: poller.state.loadedFleet?.holdsCodex == true)
@@ -854,6 +856,7 @@ struct UpdatesSettingsPane: View {
     /// Only a loaded fleet holding a Codex account asks about the command-line tcr:
     /// one that predates Codex accounts cannot read such a config. A poll that first
     /// loads a Codex row asks again.
+    /// Codex-only: whether the PATH tcr predates Codex accounts; Kiro has no such check.
     private var holdsCodex: Bool {
         poller.state.loadedFleet?.holdsCodex == true
     }

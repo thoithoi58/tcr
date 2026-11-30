@@ -416,8 +416,8 @@ final class CodexBannerTests: XCTestCase {
         for anchor in [
             "CodexBanner.current(",
             "codexBannerSnapshot.peerSharing = sharing",
-            "!fleet.holdsCodex || NoRequestsBanner.totalRequests(fleet) != nil",
-            "namesClaude: fleet.holdsCodex",
+            "!fleet.holdsNonClaudeAccount || NoRequestsBanner.totalRequests(fleet) != nil",
+            "namesClaude: fleet.holdsNonClaudeAccount",
             "bundledTcrWithoutCLI:",
             "codexPresence.emptyFleetHint(home: homeDirectory)",
         ] {

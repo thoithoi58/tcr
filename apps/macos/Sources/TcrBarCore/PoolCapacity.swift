@@ -234,8 +234,10 @@ public struct SummaryRun: Equatable, Sendable {
 public enum AccountsSummary {
     /// The money line's runs, or `nil`.
     ///
-    /// `nil` for a fleet with no Codex account, which keeps today's line, and for a fleet
-    /// holding Codex accounts with nothing measured to say.
+    /// `nil` for a Claude-only fleet, which keeps today's line, and for a fleet with nothing
+    /// measured to say. A Kiro account adds no clause: tcr counts no Kiro token and prices
+    /// no Kiro request, so beside Claude it only keeps Kiro out of Claude's figures, and a
+    /// Kiro-only fleet has no line.
     ///
     /// - Both providers: two lines, always both, so no clause a poll adds or drops can wrap
     ///   the line or add one. The first is Claude's: `$28.3 today · cache 75%`, then
@@ -246,7 +248,7 @@ public enum AccountsSummary {
     /// - Codex only: `343k tokens today · cache 87%`, or `$4.60 today · cache 87%` when
     ///   fully priced.
     public static func lines(_ fleet: Fleet) -> [[SummaryRun]]? {
-        guard fleet.holdsCodex else { return nil }
+        guard fleet.holdsNonClaudeAccount else { return nil }
         var runs: [SummaryRun] = []
         if fleet.holdsAnthropic {
             var claude: [SummaryRun] = []
@@ -264,6 +266,8 @@ public enum AccountsSummary {
                     claude.append(SummaryRun(text: "\(unpriced) unpriced today", role: .mute))
                 }
             }
+            // Beside Kiro alone there is no second line to keep: Kiro has no clause.
+            guard fleet.holdsCodex else { return claude.isEmpty ? nil : [claude] }
             let codex =
                 fleet.hasUsage(of: .codex)
                 ? [SummaryRun(text: "Codex \(codexFigure(fleet))", role: .dim)] : []
@@ -281,6 +285,7 @@ public enum AccountsSummary {
     /// What the Codex clause means, for the money line's help: in a fleet holding both
     /// providers whose line carries the clause, and `nil` everywhere else.
     public static func usageHelp(_ fleet: Fleet) -> String? {
+        // The Codex clause's help; Kiro has no clause to explain.
         guard fleet.holdsCodex, fleet.holdsAnthropic, fleet.hasUsage(of: .codex) else { return nil }
         if fleet.todayIsFullyPriced(of: .codex) {
             return "Codex: \(QuotaFormat.usd(fleet.todayCost(of: .codex))) today, "

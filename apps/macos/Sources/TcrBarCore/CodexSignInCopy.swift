@@ -180,10 +180,6 @@ public enum CodexSignInCopy {
     /// The caption on the four rotation rows that only Claude accounts follow.
     public static let rotationScope = "Claude accounts only"
 
-    public static func groupMembers(claude: Int, codex: Int) -> String {
-        "Members: \(claude) Claude, \(codex) Codex"
-    }
-
     public static let groupReservedCodexHelp =
         "A Codex session cannot ask for a group, so while this group is reserved its Codex members serve nothing."
 
