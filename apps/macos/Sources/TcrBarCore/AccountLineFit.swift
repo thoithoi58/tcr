@@ -103,6 +103,7 @@ public enum AccountLineFit {
     /// widened and every bar moved (2026-10-15).
     public static func panelLabels(_ accounts: [Account]) -> [String] {
         var result = labels
+        // Task 10: Kiro's `30d` label is wired then, and reserves the same width.
         if accounts.contains(where: { $0.provider == .codex }) {
             result.append(codexWidestLabel)
         }

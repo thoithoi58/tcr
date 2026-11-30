@@ -241,9 +241,11 @@ public struct FleetSection: Identifiable, Equatable, Sendable {
     /// one `ForEach`, where a shared identity paints one onto the other. A
     /// Claude section keeps the identity it always had.
     public var id: String {
-        provider == .codex
-            ? "codex\u{1F}\(band.rawValue)\u{1F}\(group.token)"
-            : "\(band.rawValue)\u{1F}\(group.token)"
+        switch provider {
+        case .anthropic: return "\(band.rawValue)\u{1F}\(group.token)"
+        case .codex: return "codex\u{1F}\(band.rawValue)\u{1F}\(group.token)"
+        case .kiro: return "kiro\u{1F}\(band.rawValue)\u{1F}\(group.token)"
+        }
     }
 
     /// The key an operator's open group is stored under. The Claude box keeps
@@ -251,7 +253,11 @@ public struct FleetSection: Identifiable, Equatable, Sendable {
     /// left open stay open once the fleet holds a Codex account; the Codex box
     /// gets its own, so opening one does not open the other.
     public var expansionKey: String {
-        provider == .codex ? "codex:\(group.token)" : group.token
+        switch provider {
+        case .anthropic: return group.token
+        case .codex: return "codex:\(group.token)"
+        case .kiro: return "kiro:\(group.token)"
+        }
     }
 
     /// True when any row here is the control account — so a view can decorate
@@ -366,8 +372,12 @@ public struct FleetSection: Identifiable, Equatable, Sendable {
     /// box says the word its own lines and cards say. Every other tally, and
     /// every tally of a Claude box, is ``FleetTally/label``.
     public func tallyLabel(_ tally: FleetTally) -> String {
-        if provider == .codex, tally.kind == .rejected { return "\(tally.count) refused" }
-        return tally.label
+        guard tally.kind == .rejected else { return tally.label }
+        switch provider {
+        case .anthropic: return tally.label
+        case .codex: return "\(tally.count) refused"
+        case .kiro: return "\(tally.count) refused"
+        }
     }
 
     /// What this section's accounts spent TODAY, or `nil` when not one of them
@@ -387,8 +397,13 @@ public struct FleetSection: Identifiable, Equatable, Sendable {
         for row in rows {
             total = UsageTotals.addCost(total, row.account.usage?.today.measuredCost)
         }
-        if provider == .codex, let total, QuotaFormat.usd(total) == "$0.00" { return nil }
-        return total
+        guard let total, QuotaFormat.usd(total) == "$0.00" else { return total }
+        switch provider {
+        case .anthropic: return total
+        case .codex: return nil
+        // Kiro is not billed per request either.
+        case .kiro: return nil
+        }
     }
 
     /// "6 accounts · $8.42 today" — the one line a collapsed group draws in
@@ -662,8 +677,8 @@ public struct ProviderSectionHead: Equatable, Sendable {
         self.accounts = accounts
     }
 
-    /// `Claude` or `Codex`; `SectionHead` draws it uppercased.
-    public var title: String { provider == .codex ? "Codex" : "Claude" }
+    /// `Claude`, `Codex` or `Kiro`; `SectionHead` draws it uppercased.
+    public var title: String { provider.displayName }
 
     /// `"· 4 accounts"`, `"· 1 account"`: drawn inline beside the title.
     public var unit: String { "· \(count)" }
@@ -677,7 +692,7 @@ public struct ProviderSectionHead: Equatable, Sendable {
 
 extension Fleet {
     /// Whether the tab draws a head over each list: only when there are two lists.
-    public var drawsProviderHeads: Bool { holdsBothProviders }
+    public var drawsProviderHeads: Bool { holdsMultipleProviders }
 
     /// The head over `provider`'s list, or nil when the tab draws no heads.
     public func sectionHead(for provider: Provider) -> ProviderSectionHead? {

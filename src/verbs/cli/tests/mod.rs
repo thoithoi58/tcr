@@ -703,6 +703,42 @@ fn status_contract_snapshot() -> (StatsSnapshot, Vec<f64>) {
         available_count: 3,
         earliest_expiry_ms: Some(1_800_000_000_000),
     });
+    // Two Kiro rows. The first has a credit meter, which rides the weekly slot with a
+    // 30-day length; the second is a login with no meter, `quotaWindows: []`. Both disabled,
+    // like the Codex row, so the capacity counts a panel derives from this sample stay as
+    // they were.
+    for (name, metered) in [
+        ("alice@example.com/kiro", true),
+        ("bob@example.com/kiro", false),
+    ] {
+        let mut row = contract_account(
+            name,
+            i64::try_from(accounts.len()).expect("a handful of rows"),
+            "active",
+            true,
+            None,
+            None,
+            metered.then_some(0.25),
+            metered.then_some(seven_day_reset),
+            None,
+            None,
+            ProbeStatus::Ok,
+            None,
+            QuotaState::Normal,
+            &[],
+            Some(contract_idle_usage()),
+            (None, None, None),
+            (None, None),
+        );
+        row.provider = Provider::Kiro;
+        row.codex.quota_windows = Some(if metered {
+            vec!["sevenDay".to_string()]
+        } else {
+            Vec::new()
+        });
+        row.codex.seven_day_window_minutes = metered.then_some(43_200);
+        accounts.push(row);
+    }
 
     let thresholds = vec![0.9; accounts.len()];
     (

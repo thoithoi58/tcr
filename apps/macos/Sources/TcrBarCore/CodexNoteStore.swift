@@ -47,6 +47,7 @@ public struct CodexNotes: Equatable, Sendable {
     public mutating func openedOn(_ accounts: [Account], pollBegan: Date = .distantFuture) {
         reconcile(with: accounts, pollBegan: pollBegan)
         signedOut = [:]
+        // Codex's sign-in notes; Kiro's sign-in comes with Task 10.
         for account in accounts where account.provider == .codex {
             guard let loginError = account.loginError, !loginError.isEmpty else { continue }
             signedOut[account.ref] = SignedOut(loginError: loginError, codexHome: account.codexHome)

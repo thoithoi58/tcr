@@ -1052,6 +1052,7 @@ struct FleetView: View {
                     deleteNotice: removeController.notice(for: account.ref),
                     groupFailure: groupController.failure(forAccount: account.ref),
                     toggleFailure: accounts.failure(for: account.ref),
+                    // Codex's sign-in notes only.
                     codexNote: account.provider == .codex
                         ? CodexCardFacts.noteLine(
                             reloginRefusal: codexNotes.notes.reloginRefusal(for: account.ref),
@@ -2180,6 +2181,8 @@ struct FleetView: View {
             // tcr cannot see what codex does between requests, so it never
             // calls one idle or waiting.
             let age = row.ageLabel(now: now)
+            // A Kiro session's activity is `.unknown` too (``JoinedSession/activity``), so it
+            // falls to the age below; only Codex has its own words.
             if row.session.provider == .codex { return SessionsCodexCopy.trailing(age: age) }
             switch row.activity {
             case .waiting: return "waiting \(age)"
@@ -2543,6 +2546,7 @@ struct FleetView: View {
                     // tcr cannot match a codex call to a process, so it never
                     // offers to kill one, and says so in the ✕'s place: an
                     // empty slot would read as a button that failed to draw.
+                    // tcr reads no Kiro tool call, so no Kiro entry reaches this row.
                     if entry.provider == .codex {
                         noKillLabel
                     } else if stats != nil {
@@ -2709,6 +2713,7 @@ struct FleetView: View {
         sessionFilesReading = true
         let home = codexPresence.codexHome
         let ids = Set(
+            // Codex rollout files only.
             poller.state.loadedFleet?.sessions.filter { $0.provider == .codex }.map(\.sessionId) ?? [])
         let join = codexRolloutJoin
         Task {
@@ -4192,7 +4197,8 @@ struct FleetView: View {
     /// `tcr login --codex --account <name>`. Either requests that identity and
     /// refuses to write anything if the browser hands back a different one.
     private func reloginAccount(_ account: Account) {
-        beginLogin(account.reloginRequest)
+        guard let request = account.reloginRequest else { return }
+        beginLogin(request)
     }
 
     /// Take the login the codex folder a row was imported from holds now. The
@@ -5641,6 +5647,7 @@ struct AccountRow: View {
         if actions.contains(.relogin) {
             Button("Re-login…") { onRelogin() }
                 .help(
+                    // A Kiro row is not offered `.relogin` (``AccountActions/kiroRow``).
                     account.provider == .codex
                         ? codexReloginHelp
                         : "Signs in through your browser, requesting this exact account. "
@@ -5861,6 +5868,7 @@ struct AccountRow: View {
                                 account: account.ref, to: entry.group)
                             // A Codex row's add succeeds with a warning that no Codex
                             // request can ask for a group; it stays under the line.
+                            // A Kiro row offers no Add to group (``AccountActions/kiroRow``).
                             if account.provider == .codex, case .accepted(let notice?) = attempt {
                                 codexNotes.recordGroupAddNotice(
                                     notice, group: entry.group, for: account.ref)
@@ -5916,6 +5924,7 @@ struct AccountRow: View {
             Task {
                 let attempt = await groupController.add(account: account.ref, to: name)
                 // The same warning as the candidate list's add, kept the same way.
+                // A Kiro row offers no Add to group (``AccountActions/kiroRow``).
                 if account.provider == .codex, case .accepted(let notice?) = attempt {
                     codexNotes.recordGroupAddNotice(notice, group: name, for: account.ref)
                 }
@@ -6616,18 +6625,21 @@ struct AccountRow: View {
             .controlSize(.small)
             .font(Tok.detailFont).lineSpacing(Tok.detailLineSpacing)
             .accessibilityLabel("Re-login \(account.name)")
-        if account.provider == .codex {
+        switch account.provider {
+        case .codex:
             // A Codex row signs in to ChatGPT, and says so: in the help, and to
             // VoiceOver, which hears the hint where a card shows the button.
             button
                 .help(codexReloginHelp)
                 .accessibilityHint(CodexSignInCopy.reloginHint)
-        } else {
+        case .anthropic:
             button
                 .help(
                     "Signs in through your browser, requesting this exact account. "
                         + "`tcr` refuses to save if the browser hands back a different one."
                 )
+        // Task 10: Kiro re-login (`tcr login --from-kiro`); until then no button that does nothing.
+        case .kiro: EmptyView()
         }
     }
 

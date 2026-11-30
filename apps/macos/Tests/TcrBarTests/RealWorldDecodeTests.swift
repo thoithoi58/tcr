@@ -321,14 +321,15 @@ final class RealWorldDecodeTests: XCTestCase {
             fleet.unreadable.isEmpty,
             "every row of the committed contract must decode; unreadable: \(fleet.unreadable)"
         )
-        XCTAssertEqual(fleet.accounts.count, 5)
-        // The fifth row is a Codex account, and decodes as one: its `provider` key is read
-        // (``testCommittedContractFixtureHasNoCodexKeys``), and costs the row nothing.
+        XCTAssertEqual(fleet.accounts.count, 7)
+        // The fifth row is a Codex account and the last two are Kiro accounts, and each decodes
+        // as its own: the `provider` key is read (``testCommittedContractFixtureHasNoCodexKeys``,
+        // `KiroDecodeTests`), and costs the row nothing.
         XCTAssertEqual(
             fleet.accounts.map(\.name),
             [
                 "alice@example.com", "bob@example.com", "carol@example.com", "dave@example.com",
-                "bob@example.com/codex",
+                "bob@example.com/codex", "alice@example.com/kiro", "bob@example.com/kiro",
             ]
         )
     }
@@ -438,12 +439,14 @@ final class RealWorldDecodeTests: XCTestCase {
     func testCommittedContractResetCreditsAndOlderRow() throws {
         let data = try contractFixtureData()
         let fleet = try Fleet.decode(data)
-        let resets = try XCTUnwrap(fleet.accounts.last?.resetCredits)
+        let codex = "bob@example.com/codex"
+        let resets = try XCTUnwrap(fleet.accounts.first { $0.name == codex }?.resetCredits)
         XCTAssertEqual(resets, ResetCredits(availableCount: 3, earliestExpiryMs: 1_800_000_000_000))
         var rows = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        rows[rows.count - 1].removeValue(forKey: "resetCredits")
+        let index = try XCTUnwrap(rows.firstIndex { $0["name"] as? String == codex })
+        rows[index].removeValue(forKey: "resetCredits")
         let old = try Fleet.decode(JSONSerialization.data(withJSONObject: rows))
-        XCTAssertNil(old.accounts.last?.resetCredits)
+        XCTAssertNil(old.accounts.first { $0.name == codex }?.resetCredits)
         XCTAssertNil(fleet.accounts.first?.resetCredits)
     }
 
@@ -454,8 +457,9 @@ final class RealWorldDecodeTests: XCTestCase {
         let fleet = try Fleet.decode(contractFixtureData())
 
         XCTAssertEqual(
-            fleet.accounts.map(\.provider), [.anthropic, .anthropic, .anthropic, .anthropic, .codex])
-        let codex = try XCTUnwrap(fleet.accounts.last)
+            fleet.accounts.map(\.provider),
+            [.anthropic, .anthropic, .anthropic, .anthropic, .codex, .kiro, .kiro])
+        let codex = try XCTUnwrap(fleet.accounts.first { $0.provider == .codex })
         XCTAssertEqual(codex.name, "bob@example.com/codex")
         XCTAssertNil(codex.quotaWindows)
         XCTAssertNil(codex.credits)

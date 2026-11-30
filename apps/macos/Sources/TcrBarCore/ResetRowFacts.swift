@@ -56,6 +56,8 @@ public enum ResetRowFacts {
                         earliestExpiryMs: grants.compactMap(\.endsAtMs).min()))
             }
             return held
+        // Kiro has no banked resets: its provider says nothing, which is unknown, not zero.
+        case .kiro: return nil
         }
     }
 

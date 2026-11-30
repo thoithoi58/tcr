@@ -205,7 +205,12 @@ final class ToolCallLabelTests: XCTestCase {
             ToolCallLabel.category(forTool: "update_plan", provider: .anthropic), "Read/Grep/Edit")
         XCTAssertEqual(
             ToolCallLabel.categoryOrder,
-            ["Bash", "Agent", "Read/Grep/Edit", "Codex shell", "Codex edit", "Codex other"])
+            [
+                "Bash", "Agent", "Read/Grep/Edit", "Codex shell", "Codex edit", "Codex other",
+                "Kiro",
+            ])
+        // A Kiro call never shares a Claude or Codex bucket, even under a matching name.
+        XCTAssertEqual(ToolCallLabel.category(forTool: "Bash", provider: .kiro), "Kiro")
     }
 
     /// FleetView.swift, which the test target cannot build, read as text.

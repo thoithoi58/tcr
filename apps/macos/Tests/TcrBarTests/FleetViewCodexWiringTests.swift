@@ -17,7 +17,8 @@ final class FleetViewCodexWiringTests: XCTestCase {
     func testTheReloginEntryPointsRunTheRowsOwnRequest() throws {
         let source = try source(fleetView)
         XCTAssertTrue(
-            source.contains("beginLogin(account.reloginRequest)"),
+            source.contains("guard let request = account.reloginRequest else { return }")
+                && source.contains("beginLogin(request)"),
             "Re-login no longer runs the row's own request, so a Codex row would start a "
                 + "Claude sign-in")
         for gone in ["beginLogin(reloggingIn:", "LoginSession(account:"] {

@@ -57,7 +57,7 @@ fn status_contract_fixture_covers_every_rendered_shape() {
         .expect("committed contract fixture is readable");
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(&committed).expect("fixture is a bare JSON array");
-    assert_eq!(rows.len(), 5, "one row per covered shape");
+    assert_eq!(rows.len(), 7, "one row per covered shape");
 
     let states: Vec<&str> = rows
         .iter()
@@ -166,7 +166,10 @@ fn status_contract_fixture_covers_every_rendered_shape() {
     );
     for row in &rows {
         let name = row["name"].as_str().expect("name is a string");
-        let email = name.strip_suffix("/codex").unwrap_or(name);
+        let email = name
+            .strip_suffix("/codex")
+            .or_else(|| name.strip_suffix("/kiro"))
+            .unwrap_or(name);
         assert!(
             email.ends_with("@example.com"),
             "every fixture account is obviously fake: {name}"

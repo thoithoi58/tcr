@@ -126,7 +126,8 @@ struct GeneralSettingsPane: View {
     /// The route the running proxy reports for Codex. It is the same on every Codex
     /// row, so the first that carries one is read; `nil` until the server says.
     private func codexRoute(in fleet: Fleet) -> CodexRoute? {
-        fleet.accounts.lazy.filter { $0.provider == .codex }.compactMap(\.codexRoute).first
+        // Codex's route only; Kiro rows carry none.
+        return fleet.accounts.lazy.filter { $0.provider == .codex }.compactMap(\.codexRoute).first
     }
 
     var body: some View {
@@ -299,11 +300,11 @@ struct MenuBarSettingsPane: View {
         self.cupPoolPreference = dependencies.cupPoolPreference
     }
 
-    /// A fleet holding both Claude and Codex accounts: the count beside the cup
+    /// A fleet holding accounts of more than one provider: the count beside the cup
     /// has one part per pool, and the cup can be told which pool to follow.
     /// Every other fleet keeps this section exactly as it was.
-    private var holdsBothProviders: Bool {
-        poller.state.loadedFleet?.holdsBothProviders == true
+    private var holdsMultipleProviders: Bool {
+        poller.state.loadedFleet?.holdsMultipleProviders == true
     }
 
     var body: some View {
@@ -315,7 +316,7 @@ struct MenuBarSettingsPane: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Show the ready count beside the icon")
                         Text(
-                            holdsBothProviders
+                            holdsMultipleProviders
                                 ? MenuBarCupPool.mixedCountsCaption
                                 : "The icon's lit rays already show capacity; this spells it out "
                                     + "as \u{201c}9/13\u{201d}, in tabular digits."
@@ -324,9 +325,12 @@ struct MenuBarSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
-                if holdsBothProviders {
+                if holdsMultipleProviders {
                     Picker(selection: $cupPoolPreference.pool) {
-                        ForEach(MenuBarCupPool.allCases, id: \.self) { pool in
+                        ForEach(
+                            MenuBarCupPool.choices(for: poller.state.loadedFleet?.providers ?? []),
+                            id: \.self
+                        ) { pool in
                             Text(pool.title).tag(pool)
                         }
                     } label: {

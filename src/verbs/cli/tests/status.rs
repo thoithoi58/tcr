@@ -518,8 +518,9 @@ fn route_and_traffic_ride_only_codex_rows() {
         traffic.as_ref(),
     ));
     let rows: Vec<serde_json::Value> = serde_json::from_str(&rendered).expect("an array");
-    assert_eq!(rows.len(), 5);
-    let mut anthropic = 0;
+    assert_eq!(rows.len(), 7);
+    // Every other row, the Kiro ones included, carries neither.
+    let mut others = 0;
     for row in &rows {
         if row["name"] == "bob@example.com/codex" {
             assert_eq!(
@@ -531,12 +532,12 @@ fn route_and_traffic_ride_only_codex_rows() {
                 serde_json::to_value(&traffic).expect("the traffic")
             );
         } else {
-            anthropic += 1;
+            others += 1;
             assert!(row.get("codexRoute").is_none(), "{row}");
             assert!(row.get("codexTraffic").is_none(), "{row}");
         }
     }
-    assert_eq!(anthropic, 4);
+    assert_eq!(others, 6);
 }
 
 /// A Claude row's banked resets on `tcr status`: per kind with the earliest use-by,

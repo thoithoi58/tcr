@@ -74,6 +74,31 @@ final class ProviderSectionHeadTests: XCTestCase {
         XCTAssertEqual(ProviderSectionHead(provider: .codex, accounts: 1).spoken, "CODEX, 1 account")
         XCTAssertEqual(try canonicalFleet().sectionHead(for: .codex)?.spoken, "CODEX, 9 accounts")
     }
+
+    /// A fleet of Claude and Kiro accounts, with no Codex one, still has two lists: one per
+    /// provider, each under a head naming it, and no Kiro box shares a Claude box's identity
+    /// or its open/closed key.
+    func testClaudePlusKiroFleetDrawsTwoLabelledSections() throws {
+        let contract = try Fleet.decode(Data(contentsOf: RealWorldDecodeTests.contractFixtureURL))
+        let fleet = Fleet(accounts: contract.accounts.filter { $0.provider != .codex })
+        XCTAssertEqual(fleet.providers, [.anthropic, .kiro], "precondition: Claude and Kiro only")
+
+        XCTAssertTrue(fleet.drawsProviderHeads)
+        XCTAssertEqual(fleet.sectionHead(for: .anthropic)?.title, "Claude")
+        XCTAssertEqual(fleet.sectionHead(for: .kiro)?.title, "Kiro")
+        XCTAssertEqual(fleet.sectionHead(for: .kiro)?.spoken, "KIRO, 2 accounts")
+
+        let lists = try XCTUnwrap(fleet.accountsTabSectionsByProvider(expandedGroups: []))
+        XCTAssertEqual(lists.map(\.provider), [.anthropic, .kiro])
+        let kiro = try XCTUnwrap(lists.last)
+        XCTAssertEqual(
+            Set(kiro.sections.flatMap(\.rows).map(\.account.name)),
+            ["alice@example.com/kiro", "bob@example.com/kiro"])
+        let ids = lists.flatMap(\.sections).map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count, "every box has its own identity: \(ids)")
+        let keys = lists.flatMap(\.sections).map(\.expansionKey)
+        XCTAssertTrue(kiro.sections.allSatisfy { $0.expansionKey.hasPrefix("kiro:") }, "\(keys)")
+    }
 }
 
 /// One canonical row from apps/macos/Tests/Fixtures/codex-status.json, with `overrides`

@@ -28,10 +28,12 @@ public struct GroupSummary: Equatable, Sendable, Identifiable {
     /// accounts of both providers; the Accounts tab then draws it once in each
     /// provider's list, and Settings can say so.
     public let codexMemberCount: Int
+    /// How many of ``memberCount`` are Kiro accounts, so they are never counted as Claude.
+    public let kiroMemberCount: Int
 
     public init(
         name: String, memberCount: Int, isParked: Bool, isReserved: Bool, colorHex: String?,
-        codexMemberCount: Int = 0
+        codexMemberCount: Int = 0, kiroMemberCount: Int = 0
     ) {
         self.name = name
         self.memberCount = memberCount
@@ -39,10 +41,11 @@ public struct GroupSummary: Equatable, Sendable, Identifiable {
         self.isReserved = isReserved
         self.colorHex = colorHex
         self.codexMemberCount = codexMemberCount
+        self.kiroMemberCount = kiroMemberCount
     }
 
     /// How many of ``memberCount`` are Claude accounts.
-    public var claudeMemberCount: Int { memberCount - codexMemberCount }
+    public var claudeMemberCount: Int { memberCount - codexMemberCount - kiroMemberCount }
 
     /// Whether the group holds accounts of both providers.
     public var spansBothProviders: Bool { codexMemberCount > 0 && claudeMemberCount > 0 }
@@ -74,7 +77,8 @@ public struct GroupSummary: Equatable, Sendable, Identifiable {
                 isParked: !parkedMembers.isEmpty,
                 isReserved: !reservedMembers.isEmpty,
                 colorHex: color,
-                codexMemberCount: members.filter { $0.provider == .codex }.count
+                codexMemberCount: members.filter { $0.provider == .codex }.count,
+                kiroMemberCount: members.filter { $0.provider == .kiro }.count
             )
         }
     }

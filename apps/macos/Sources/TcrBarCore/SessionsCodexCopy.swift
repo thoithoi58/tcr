@@ -44,6 +44,7 @@ public enum SessionsCodexCopy {
     /// Explain observed Codex traffic without a session row. A current proxy can
     /// serve requests without a session-id, so this is not evidence of an old build.
     public static func trafficWithoutSessionsLine(_ fleet: Fleet) -> String? {
+        // Codex's own explanation; Kiro traffic gets none.
         guard fleet.holdsCodex, !fleet.sessions.contains(where: { $0.provider == .codex })
         else { return nil }
         let requests = fleet.accounts
@@ -59,6 +60,7 @@ public enum SessionsCodexCopy {
     /// both providers, where a row has to say which one it is. A Codex-only fleet needs no
     /// lead, and a Claude session never gets one, so its subtitle stays as it was.
     public static func subtitleLead(for session: Session, in fleet: Fleet) -> String? {
+        // Task 10 or later: a Kiro session's lead, once a mixed fleet with Kiro is worded.
         guard session.provider == .codex, pools(fleet) == .mixed else { return nil }
         return "Codex"
     }

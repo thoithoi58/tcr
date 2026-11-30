@@ -444,6 +444,36 @@ final class PoolCapacityTests: XCTestCase {
         XCTAssertNil(Fleet(accounts: []).providerPools(now: fixtureNow))
     }
 
+    /// A Kiro pool is named Kiro: in the menu-bar tooltip of a fleet holding Claude and Kiro
+    /// accounts, and as the noun of a Kiro-only fleet's one sentence. Its unmetered row stays
+    /// unmeasured until Task 10 reads `[]` as evidence.
+    func testKiroPoolNamedKiro() throws {
+        let data = try Data(contentsOf: RealWorldDecodeTests.contractFixtureURL)
+        let contract = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let rows = contract.filter { $0["provider"] as? String != "codex" }.map { row in
+            var row = row
+            if row["provider"] as? String == "kiro" { row["disabled"] = false }
+            return row
+        }
+        let fleet = try decodeFleet(rows)
+
+        let pools = try XCTUnwrap(fleet.providerPools(now: fixtureNow))
+        XCTAssertEqual(pools.map(\.provider), [.anthropic, .kiro])
+        XCTAssertEqual(pools.map(\.name), ["Claude", "Kiro"])
+        XCTAssertEqual(pools[1].readyCount, 1)
+        XCTAssertEqual(pools[1].enabledCount, 2)
+        let tooltip = PollState.loaded(fleet).tooltipSentence(cupPool: .emptier, now: fixtureNow)
+        XCTAssertTrue(
+            tooltip.contains("Kiro · 1 of 2 accounts ready · 1 unmeasured"), tooltip)
+        XCTAssertFalse(tooltip.contains("Codex"), tooltip)
+        XCTAssertEqual(fleet.governingPool(.kiro, now: fixtureNow)?.provider, .kiro)
+
+        let kiroOnly = try decodeFleet(rows.filter { $0["provider"] as? String == "kiro" })
+        XCTAssertEqual(
+            PollState.loaded(kiroOnly).tooltipSentence(cupPool: .emptier, now: fixtureNow),
+            "1 of 2 Kiro accounts ready · 1 unmeasured")
+    }
+
     /// The cup follows the pool with the lower ready fraction. A tie goes to the worse
     /// state, spent or unmeasured before near, near before ok, and then to Claude.
     func testTheEmptierPoolGovernsWithItsTieBreaks() throws {

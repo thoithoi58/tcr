@@ -38,7 +38,8 @@ final class MenuBarCupPoolPreferenceTests: XCTestCase {
     /// an operator's choice.
     func testTheKeyAndValuesAreLiteral() {
         XCTAssertEqual(MenuBarCupPoolPreference.cupPoolKey, "MenuBarCupPool")
-        XCTAssertEqual(MenuBarCupPool.allCases.map(\.rawValue), ["emptier", "claude", "codex"])
+        XCTAssertEqual(
+            MenuBarCupPool.allCases.map(\.rawValue), ["emptier", "claude", "codex", "kiro"])
 
         let preference = MenuBarCupPoolPreference(defaults: defaults)
         preference.pool = .codex
@@ -51,14 +52,23 @@ final class MenuBarCupPoolPreferenceTests: XCTestCase {
         XCTAssertEqual(MenuBarCupPool.settingsLabel, "Icon shows")
         XCTAssertEqual(
             MenuBarCupPool.allCases.map(\.title),
-            ["Whichever pool is emptier", "Claude accounts", "Codex accounts"])
+            ["Whichever pool is emptier", "Claude accounts", "Codex accounts", "Kiro accounts"])
         XCTAssertEqual(
             MenuBarCupPool.settingsCaption,
-            "With Claude and Codex accounts, the icon lights its rays for the pool with less ready. "
-                + "The count beside it shows both, Claude first.")
+            "With Claude, Codex or Kiro accounts side by side, the icon lights its rays for the "
+                + "pool with less ready. The count beside it shows each pool, Claude first.")
         XCTAssertEqual(
             MenuBarCupPool.mixedCountsCaption,
             "The icon's lit rays already show capacity; this spells it out as "
                 + "\u{201c}9/13 \u{00b7} 2/3\u{201d}, Claude first, in tabular digits.")
+    }
+
+    /// The picker offers the emptier pool and a pin for each pool the fleet holds, so a
+    /// Claude and Kiro fleet is never offered a Codex pool it does not have.
+    func testThePickerOffersOnlyThePoolsTheFleetHolds() {
+        XCTAssertEqual(MenuBarCupPool.choices(for: [.anthropic, .kiro]), [.emptier, .claude, .kiro])
+        XCTAssertEqual(
+            MenuBarCupPool.choices(for: [.anthropic, .codex, .kiro]), MenuBarCupPool.allCases)
+        XCTAssertEqual(MenuBarCupPool.kiro.pinnedProvider, .kiro)
     }
 }

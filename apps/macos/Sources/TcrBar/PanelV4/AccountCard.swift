@@ -472,6 +472,7 @@ struct AccountCard<Actions: View>: View {
     /// where it has one (``CodexCardFacts/stateHelp(_:now:timeZone:home:)``), and
     /// ``Account/stateHelp`` everywhere else, every Claude card included.
     private var stateHelpText: String? {
+        // Task 10: a Kiro card's tail and help come from KiroCardFacts.
         guard account.provider == .codex else { return account.stateHelp }
         return CodexCardFacts.stateHelp(account, now: now) ?? account.stateHelp
     }
@@ -481,6 +482,7 @@ struct AccountCard<Actions: View>: View {
     /// (``CodexCardFacts/tail(_:window:)``), since its plan is not billed per
     /// request and a dollar figure would be a claim nobody measured.
     private func trailingText(_ tail: Account.CardRowTail, _ window: QuotaWindowSpec) -> String? {
+        // Task 10: a Kiro card's tail and help come from KiroCardFacts.
         guard account.provider == .codex else { return rowTail(tail) }
         return CodexCardFacts.tail(account, window: window.window)?.text
     }
@@ -488,6 +490,7 @@ struct AccountCard<Actions: View>: View {
     /// The tail's hover: the Claude card's own, or the Codex tail's, which names
     /// the window its tokens were counted in.
     private func trailingHelp(_ tail: Account.CardRowTail, _ window: QuotaWindowSpec) -> String? {
+        // Task 10: a Kiro card's tail and help come from KiroCardFacts.
         guard account.provider == .codex else { return trailingHelp(tail) }
         return CodexCardFacts.tail(account, window: window.window)?.help
     }
@@ -504,6 +507,7 @@ struct AccountCard<Actions: View>: View {
     /// The tail's colour: the Fable figure's own wherever a Claude card draws it,
     /// and the ordinary mute everywhere else, every Codex tail included.
     private func trailingTint(_ tail: Account.CardRowTail) -> Color? {
+        // Task 10: a Kiro card's tail and help come from KiroCardFacts.
         guard account.provider == .codex else { return tail == .fable ? fableTailTint : nil }
         return nil
     }
@@ -511,6 +515,7 @@ struct AccountCard<Actions: View>: View {
     /// Whether every row reserves the tail column, so all the bars keep one width:
     /// when any row the card draws has a tail.
     private var trailingReserved: Bool {
+        // Task 10: a Kiro card's tail and help come from KiroCardFacts.
         guard account.provider == .codex else {
             return account.cardRows.contains { rowTail($0.tail) != nil }
         }

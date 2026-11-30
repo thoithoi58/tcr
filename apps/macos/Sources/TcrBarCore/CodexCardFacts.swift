@@ -34,13 +34,14 @@ public enum CodexCardFacts {
 
     /// The minimum space the card reserves for quota rows; no extra window is drawn.
     public static func reservedQuotaRows(_ account: Account) -> Int {
-        account.provider == .codex ? 2 : 0
+        account.provider == .codex ? 2 : 0  // Task 10: the Kiro card's rows.
     }
 
     /// Whether this Codex row offers a reset: the menu's "Redeem reset" and the card's
     /// Reset button (``ResetRowFacts/row(_:timeZone:)``), both of which run
     /// `tcr codex reset`. The count and its words are ``ResetRowFacts``'s.
     public static func canRedeemReset(_ account: Account) -> Bool {
+        // `tcr codex reset` is Codex's; Kiro banks no resets.
         account.provider == .codex && ResetRowFacts.canRedeem(account)
     }
 
@@ -65,6 +66,7 @@ public enum CodexCardFacts {
         _ account: Account, now: Date, timeZone: TimeZone = .current,
         home: String = HomePath.current
     ) -> String? {
+        // Task 10: a Kiro card's state help comes from KiroCardFacts.
         guard account.provider == .codex else { return nil }
         let help = stateCauseHelp(account, now: now, timeZone: timeZone, home: home)
         guard account.tokenSyncPending && account.health != .needsRelogin else { return help }
@@ -247,6 +249,7 @@ public enum CodexCardFacts {
     /// `credits unlimited`, `credits 12.50`, or `nil` when the account holds none, or
     /// is not a Codex account.
     public static func creditsText(_ account: Account) -> String? {
+        // ChatGPT credits; Kiro's credit meter is a quota row, not this.
         guard account.provider == .codex, let credits = account.credits else { return nil }
         if credits.unlimited { return "credits unlimited" }
         if credits.hasCredits, let balance = credits.balance, !balance.isEmpty {
@@ -258,6 +261,7 @@ public enum CodexCardFacts {
     /// The one mute line a Codex card draws in place of its rows when the plan reports
     /// no usage window at all, with its credits, and its help. `nil` on every other row.
     public static func noWindowsLine(_ account: Account) -> (text: String, help: String)? {
+        // Task 10: Kiro's no-meter line is KiroCardFacts.noMeterLine.
         guard account.provider == .codex, account.quotaWindows == [] else { return nil }
         var text = "No usage windows reported"
         if let credits = creditsText(account) { text += " · \(credits)" }
@@ -272,6 +276,7 @@ public enum CodexCardFacts {
     /// ChatGPT workspace it signs in to, because two logins of one email can serve two
     /// workspaces. The name alone on a Claude row, and on a Codex row with no workspace.
     public static func nameHelp(_ account: Account) -> String {
+        // A ChatGPT workspace; a Kiro row's help is its name alone.
         guard account.provider == .codex, let org = account.orgUuid else { return account.name }
         let workspace = String(org.filter(\.isHexDigit).prefix(8))
         guard !workspace.isEmpty else { return account.name }
@@ -291,6 +296,7 @@ public enum CodexCardFacts {
     public static func tail(_ account: Account, window: Account.QuotaWindow)
         -> (text: String, help: String)?
     {
+        // Task 10: the Kiro card's tail.
         guard account.provider == .codex, let usage = account.usage else { return nil }
         let own = window == .fiveHour ? usage.window : usage.sevenDayWindow
         let bucket = own ?? usage.today
@@ -448,19 +454,22 @@ public enum HomePath {
 public enum LegacyRowCopy {
     /// The plan label's help. On a Codex row, the name with its ChatGPT workspace.
     public static func planHelp(_ account: Account) -> String {
-        guard account.provider == .codex else {
-            return "This account's plan, as Anthropic reports it for its organization."
+        switch account.provider {
+        case .anthropic: return "This account's plan, as Anthropic reports it for its organization."
+        case .codex: return CodexCardFacts.nameHelp(account)
+        case .kiro: return "This account's plan, as Kiro reports it."
         }
-        return CodexCardFacts.nameHelp(account)
     }
 
     /// The organization tag's help. On a Codex row, the name with its ChatGPT workspace.
     public static func orgTagHelp(_ account: Account) -> String {
-        guard account.provider == .codex else {
+        switch account.provider {
+        case .anthropic:
             return "The organization half of this account's name — the full name is "
                 + "\(account.name), which is what every `tcr` command takes."
+        case .codex: return CodexCardFacts.nameHelp(account)
+        case .kiro: return account.name
         }
-        return CodexCardFacts.nameHelp(account)
     }
 
     /// The `rotating` pill's help. A Codex row keeps the first sentence only: the
@@ -469,36 +478,50 @@ public enum LegacyRowCopy {
         let rotating =
             "In the rotation — this account can be picked for traffic, as far as this build "
             + "can tell."
-        guard account.provider == .codex else {
+        switch account.provider {
+        case .anthropic:
             return rotating
                 + " A quota rejection from Anthropic can also exclude an account without "
                 + "changing its status; TcrBar cannot see that gate yet."
+        case .codex: return rotating
+        case .kiro: return rotating
         }
-        return rotating
     }
 
     /// The pill a rejected or refused row draws: `rejected` on a Claude row, `refused`
     /// on a Codex row.
     public static func rejectedPillWord(_ account: Account) -> String {
-        account.provider == .codex ? "refused" : "rejected"
+        switch account.provider {
+        case .anthropic: return "rejected"
+        case .codex: return "refused"
+        case .kiro: return "refused"
+        }
     }
 
     /// That pill's help: Anthropic's verdict on a Claude row; ChatGPT's reason and the
     /// hold's end on a Codex row (``CodexCardFacts/stateHelp(_:now:timeZone:home:)``),
     /// or `nil` where there is no honest sentence to say.
     public static func rejectedPillHelp(_ account: Account, now: Date) -> String? {
-        guard account.provider == .codex else {
+        switch account.provider {
+        case .anthropic:
             return "Anthropic has rejected this account, so `tcr` sends it no traffic whatever "
                 + "its quota reads. It returns on their verdict, not on a reset."
+        case .codex: return CodexCardFacts.stateHelp(account, now: now)
+        case .kiro:
+            return "Kiro refused this account, so `tcr` holds it out of rotation until the "
+                + "hold ends."
         }
-        return CodexCardFacts.stateHelp(account, now: now)
     }
 
     /// The spoken phrase for that state. A Codex row held after a 403 says how long
     /// the hold has left, which is when it serves again, and says no figure in the
     /// hold's last seconds, when the countdown has none.
     public static func rejectedSpoken(_ account: Account, now: Date) -> String {
-        guard account.provider == .codex else { return "rejected by Anthropic, not in rotation" }
+        switch account.provider {
+        case .anthropic: return "rejected by Anthropic, not in rotation"
+        case .kiro: return "refused by Kiro, not in rotation"
+        case .codex: break
+        }
         if account.isForbiddenHold {
             guard let caption = QuotaFormat.resetCaption(resetAtMs: account.freeAtMs, now: now)
             else { return "refused by ChatGPT, held" }

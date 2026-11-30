@@ -1,8 +1,8 @@
 import Combine
 import Foundation
 
-/// Which pool the menu-bar cup follows in a fleet that holds both Claude and Codex
-/// accounts. The count beside the cup always shows both pools; this picks only the one
+/// Which pool the menu-bar cup follows in a fleet that holds accounts of more than one
+/// provider (Claude, Codex, Kiro). The count beside the cup always shows both pools; this picks only the one
 /// whose fill and tint the cup draws.
 ///
 /// Ignored in a fleet with one provider, which has one pool to show.
@@ -15,6 +15,8 @@ public enum MenuBarCupPool: String, CaseIterable, Sendable {
     case claude
     /// Codex's pool.
     case codex
+    /// Kiro's pool.
+    case kiro
 
     /// The picker's word for this choice.
     public var title: String {
@@ -22,6 +24,7 @@ public enum MenuBarCupPool: String, CaseIterable, Sendable {
         case .emptier: return "Whichever pool is emptier"
         case .claude: return "Claude accounts"
         case .codex: return "Codex accounts"
+        case .kiro: return "Kiro accounts"
         }
     }
 
@@ -30,8 +33,8 @@ public enum MenuBarCupPool: String, CaseIterable, Sendable {
 
     /// The caption under that row.
     public static let settingsCaption =
-        "With Claude and Codex accounts, the icon lights its rays for the pool with less ready. "
-        + "The count beside it shows both, Claude first."
+        "With Claude, Codex or Kiro accounts side by side, the icon lights its rays for the "
+        + "pool with less ready. The count beside it shows each pool, Claude first."
 
     /// The counts toggle's caption in a fleet holding both providers, where the count it
     /// turns on has one part per pool. A fleet with one provider keeps the toggle's own

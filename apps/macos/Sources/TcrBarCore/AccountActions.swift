@@ -33,21 +33,26 @@ extension Account {
         case .codex:
             guard codexHome != nil else { return AccountActions.codexRow }
             return AccountActions.codexRow.union([.reimport])
+        case .kiro: return AccountActions.kiroRow
         }
     }
 
     /// The sign-in Re-login runs for this row: its own provider's, naming the row, so the
-    /// sign-in can refuse a browser that hands back a different account.
-    public var reloginRequest: LoginRequest {
+    /// sign-in can refuse a browser that hands back a different account. `nil` on a Kiro
+    /// row, which this build cannot sign in yet.
+    public var reloginRequest: LoginRequest? {
         switch provider {
         case .anthropic: return .claude(account: name)
         case .codex: return .codex(account: name)
+        // Task 10: Kiro re-login is `tcr login --from-kiro`.
+        case .kiro: return nil
         }
     }
 
     /// The import Re-import runs for this row, from the codex folder it names, or `nil` on
     /// a row that names none.
     public var reimportRequest: LoginRequest? {
+        // Re-import reads a codex folder, which only a Codex row has.
         guard provider == .codex, let codexHome else { return nil }
         return .codexImport(home: codexHome, account: name)
     }
@@ -101,6 +106,12 @@ public enum AccountActions {
         .removeFromGroup, .addToGroup, .deleteAccount, .exitStatement,
     ]
 
+    /// What works on a Kiro row: the provider-neutral items. Groups, re-login and the exit
+    /// line are left out until something on the row can say what they mean for Kiro.
+    static let kiroRow: Set<AccountAction> = [
+        .toggleEnabled, .copyName, .copyAccessToken, .deleteAccount,
+    ]
+
     /// The first line of a group's submenu on a Codex row: why it offers no
     /// `tcr run --group` and no group mint.
     public static let codexGroupStatement = "Codex sessions can't ask for a group"
@@ -138,7 +149,8 @@ public enum AccountActions {
         }
         if actions.contains(.mintGroupTokens) {
             let title =
-                members.contains(where: { $0.provider == .codex })
+                // Only a Claude member can be minted, so any other member narrows the title.
+                members.contains(where: { $0.provider != .anthropic })
                 ? "Mint Long-Lived Tokens for “\(group)”’s Claude Accounts…"
                 : "Mint Long-Lived Tokens for “\(group)”…"
             items.append(.mintGroup(title: title))
@@ -177,13 +189,19 @@ public enum AccountActions {
         let existing = Set(account.groups ?? [])
         let everyGroup = Set(accounts.flatMap { $0.groups ?? [] })
         let reserved = Set(accounts.flatMap { $0.reservedGroups ?? [] })
-        let isCodex = account.provider == .codex
+        let asksForGroups: Bool
+        switch account.provider {
+        case .anthropic: asksForGroups = true
+        case .codex: asksForGroups = false
+        case .kiro: asksForGroups = false
+        }
         return everyGroup.subtracting(existing).sorted().map { group in
-            guard isCodex, reserved.contains(group) else {
+            guard !asksForGroups, reserved.contains(group) else {
                 return AddToGroupEntry(group: group, title: group, isEnabled: true, offersCopy: true)
             }
             return AddToGroupEntry(
-                group: group, title: "\(group) (reserved: no Codex request can reach it)",
+                group: group,
+                title: "\(group) (reserved: no \(account.provider.displayName) request can reach it)",
                 isEnabled: false, offersCopy: false)
         }
     }

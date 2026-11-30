@@ -191,8 +191,12 @@ extension Account {
         case .needsRelogin:
             return AccountLineText("re-login", .bad)
         case .rejected:
-            // ChatGPT refuses a Codex account; only Anthropic rejects one.
-            return AccountLineText(provider == .codex ? "refused" : "rejected", .bad)
+            // ChatGPT and Kiro refuse an account; only Anthropic rejects one.
+            switch provider {
+            case .anthropic: return AccountLineText("rejected", .bad)
+            case .codex: return AccountLineText("refused", .bad)
+            case .kiro: return AccountLineText("refused", .bad)
+            }
         case .unreachable:
             return AccountLineText("unreachable", .bad)
         case .unmeasured:
@@ -292,6 +296,7 @@ extension Account {
     /// said it reports no window at all; `nil` on every other line. Not before a
     /// probe has said so: until then the row is unmeasured, like any other.
     public var lineNoWindowsText: String? {
+        // Task 10: a Kiro line with no credit meter gets its own words.
         guard provider == .codex, quotaWindows == [], hasQuotaEvidence else { return nil }
         return "no usage windows"
     }

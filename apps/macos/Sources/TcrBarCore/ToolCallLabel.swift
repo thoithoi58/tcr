@@ -64,6 +64,8 @@ public enum ToolCallLabel {
         switch entry.provider {
         case .anthropic: return bashTimeout
         case .codex: return nil
+        // A Kiro row carries no timeout on the wire either.
+        case .kiro: return nil
         }
     }
 
@@ -123,6 +125,7 @@ public enum ToolCallLabel {
     /// `exec_command` was cut to `exec_c…`, which names nothing. Any other codex tool keeps
     /// its own name, which is the only word there is for it.
     public static func rowWord(forTool tool: String, provider: Provider) -> String {
+        // Only codex's own names are long enough to need a shorter word.
         guard provider == .codex else { return tool }
         switch tool {
         case "shell", "exec_command", "local_shell_call": return "shell"
@@ -133,7 +136,7 @@ public enum ToolCallLabel {
 
     /// The BY TOOL buckets, in the order the line lists them: Claude's three, then codex's.
     public static let categoryOrder = [
-        "Bash", "Agent", "Read/Grep/Edit", "Codex shell", "Codex edit", "Codex other",
+        "Bash", "Agent", "Read/Grep/Edit", "Codex shell", "Codex edit", "Codex other", "Kiro",
     ]
 
     /// The BY TOOL bucket a call files under, by the provider of the session that made it.
@@ -161,6 +164,8 @@ public enum ToolCallLabel {
             case "apply_patch": return "Codex edit"
             default: return "Codex other"
             }
+        // tcr reads no tool names off a Kiro stream yet, so every Kiro call files under one bucket.
+        case .kiro: return "Kiro"
         }
     }
 }
