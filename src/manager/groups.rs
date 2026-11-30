@@ -327,6 +327,12 @@ impl Manager {
                     // The folder too. `login_error` is left as it is, as `status` is: a restored
                     // entry holds whatever tokens it held, and the next refresh decides.
                     account.codex_home.clone_from(&matched.codex_home);
+                    account.kiro_region.clone_from(&matched.kiro_region);
+                    account.kiro_client_id.clone_from(&matched.kiro_client_id);
+                    account
+                        .kiro_client_secret
+                        .clone_from(&matched.kiro_client_secret);
+                    account.kiro_client_secret_expires_at = matched.kiro_client_secret_expires_at;
                     changed.push(format!("{}: back in the config", account.name));
                     if fresh.control_account_name() == Some(account.name.as_str()) {
                         let mut control = self

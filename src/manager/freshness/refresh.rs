@@ -336,7 +336,7 @@ impl Manager {
                 return false;
             }
         }
-        let (name, account_uuid, org_uuid, org_name, provider, codex_home) = {
+        let (name, account_uuid, org_uuid, org_name, provider, codex_home, kiro_client) = {
             let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
             match accounts.get(idx) {
                 Some(a) => (
@@ -346,6 +346,12 @@ impl Manager {
                     a.org_name.clone(),
                     a.provider,
                     a.codex_home.clone(),
+                    KiroClient {
+                        client_id: a.kiro_client_id.clone(),
+                        client_secret: a.kiro_client_secret.clone(),
+                        secret_expires_at_ms: a.kiro_client_secret_expires_at,
+                        region: a.kiro_region.clone(),
+                    },
                 ),
                 None => return false,
             }
@@ -418,8 +424,7 @@ impl Manager {
             let mut needs_publication = true;
             tracing::info!(account = %name, "refreshing OAuth token");
             let mut refreshed = self
-                .refresher
-                .refresh(provider, posted_refresh.clone())
+                .post_refresh(provider, posted_refresh.clone(), &kiro_client)
                 .await;
             if let Err(error) = &refreshed {
                 let rejected = matches!(error, oauth::OAuthError::AuthRejected { .. });
@@ -437,8 +442,7 @@ impl Manager {
                         posted_refresh = token;
                         posted_from_file = true;
                         refreshed = self
-                            .refresher
-                            .refresh(provider, posted_refresh.clone())
+                            .post_refresh(provider, posted_refresh.clone(), &kiro_client)
                             .await;
                     }
                 }
@@ -558,8 +562,10 @@ impl Manager {
                     // keeps none, so its wire row gains no key.
                     match a.provider {
                         crate::base::provider::Provider::Anthropic => {}
-                        // Codex-only: login error and writeback are the Codex slot's.
-                        crate::base::provider::Provider::Kiro => {}
+                        // Only a fresh kiro-cli login and a re-import revive it.
+                        crate::base::provider::Provider::Kiro => {
+                            a.login_error = Some(oauth::kiro::SIGN_IN_EXPIRED.to_string());
+                        }
                         crate::base::provider::Provider::Codex => {
                             a.pending_codex_writeback = None;
                             a.login_error =
@@ -606,6 +612,45 @@ impl Manager {
                 }
                 tracing::warn!(account = %name, error = %msg, "token refresh transient failure");
                 false
+            }
+        }
+    }
+
+    /// Start the refresh POST for a row of `provider`. A Kiro row presents its OIDC client, and
+    /// one whose client is missing or past its expiry is rejected here with no network call:
+    /// the endpoint would refuse it, and only `kiro-cli login` plus a re-import mints a new one.
+    fn post_refresh(
+        &self,
+        provider: crate::base::provider::Provider,
+        refresh_token: String,
+        kiro: &KiroClient,
+    ) -> oauth::RefreshFuture {
+        match provider {
+            crate::base::provider::Provider::Anthropic => {
+                self.refresher.refresh(provider, refresh_token)
+            }
+            crate::base::provider::Provider::Codex => {
+                self.refresher.refresh(provider, refresh_token)
+            }
+            crate::base::provider::Provider::Kiro => {
+                let live = kiro
+                    .secret_expires_at_ms
+                    .is_none_or(|exp| crate::now_ms() < exp);
+                match (&kiro.client_id, &kiro.client_secret, &kiro.region, live) {
+                    (Some(client_id), Some(client_secret), Some(region), true) => {
+                        self.refresher.refresh_kiro(oauth::KiroRefresh {
+                            refresh_token,
+                            client_id: client_id.clone(),
+                            client_secret: client_secret.clone(),
+                            region: region.clone(),
+                        })
+                    }
+                    // Status 0: no HTTP call was made.
+                    _ => Box::pin(std::future::ready(Err(oauth::OAuthError::AuthRejected {
+                        status: 0,
+                        code: None,
+                    }))),
+                }
             }
         }
     }
@@ -702,6 +747,14 @@ impl Manager {
             account.login_error = None;
         }
     }
+}
+
+/// A Kiro row's OIDC client, snapshotted with the rest of the row before its refresh.
+struct KiroClient {
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    secret_expires_at_ms: Option<i64>,
+    region: Option<String>,
 }
 
 #[cfg(test)]

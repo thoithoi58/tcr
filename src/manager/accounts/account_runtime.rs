@@ -47,6 +47,11 @@ pub struct AccountRuntime {
     /// the serving row's ARN, and its host is the ARN's region.
     pub kiro_profile_arn: Option<String>,
     pub kiro_region: Option<String>,
+    /// Mirror the Kiro row's OIDC client ([`config::Account::kiro_client_id`] and its secret and
+    /// expiry): a Kiro refresh presents them, so a row added or re-imported live needs them here.
+    pub kiro_client_id: Option<String>,
+    pub kiro_client_secret: Option<String>,
+    pub kiro_client_secret_expires_at: Option<i64>,
     pub priority: i64,
     pub disabled: bool,
     /// The config file no longer holds this account: it was deleted (`tcr
@@ -330,6 +335,9 @@ impl AccountRuntime {
             org_name: account.org_name.clone(),
             kiro_profile_arn: account.kiro_profile_arn.clone(),
             kiro_region: account.kiro_region.clone(),
+            kiro_client_id: account.kiro_client_id.clone(),
+            kiro_client_secret: account.kiro_client_secret.clone(),
+            kiro_client_secret_expires_at: account.kiro_client_secret_expires_at,
             priority: account.priority.unwrap_or(0),
             disabled: account.disabled.unwrap_or(false),
             removed: false,

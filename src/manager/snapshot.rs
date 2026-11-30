@@ -438,8 +438,11 @@ fn codex_snapshot_facts(a: &AccountRuntime) -> crate::records::stats::CodexFacts
     let quota_facts = a.quota.wire_facts(a.provider);
     match a.provider {
         crate::base::provider::Provider::Anthropic => quota_facts,
-        // The login error, codex folder and token write-back are Codex's.
-        crate::base::provider::Provider::Kiro => quota_facts,
+        // Why the login is dead; the codex folder and token write-back are Codex's.
+        crate::base::provider::Provider::Kiro => crate::records::stats::CodexFacts {
+            login_error: a.login_error.clone(),
+            ..quota_facts
+        },
         crate::base::provider::Provider::Codex => crate::records::stats::CodexFacts {
             login_error: a.login_error.clone(),
             codex_home: a.codex_home.clone(),

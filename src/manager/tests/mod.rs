@@ -16,6 +16,7 @@ mod control;
 mod gates;
 mod group_policy;
 mod keep_warm;
+mod kiro;
 mod migration;
 mod pacing;
 mod persistence;
