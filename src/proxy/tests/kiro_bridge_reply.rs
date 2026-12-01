@@ -243,3 +243,43 @@ async fn translate_stream_flushes_finish_after_upstream_ends() {
         .await;
     assert_eq!(types(&parse(&out)).last(), Some(&"message_stop"));
 }
+
+fn run_to_eof(bytes: &[u8]) -> Vec<Value> {
+    let mut dec = FrameDecoder::new();
+    let mut t = SseTranslator::new("m", 1000);
+    let mut out = Vec::new();
+    for f in dec.push(bytes).unwrap() {
+        t.on_frame(&f).iter().for_each(|b| out.extend(b));
+    }
+    t.finish_eof(dec.pending())
+        .iter()
+        .for_each(|b| out.extend(b));
+    parse(&out)
+}
+
+#[test]
+fn truncated_upstream_ends_in_error_not_message_stop() {
+    for bytes in [&TEXT[..TEXT.len() - 5], &TOOL[..TOOL.len() / 2], &[][..]] {
+        let ev = run_to_eof(bytes);
+        let last = ev.last().unwrap();
+        assert_eq!(last["type"], "error");
+        assert_eq!(last["error"]["type"], "api_error");
+        assert!(!types(&ev).contains(&"message_stop"));
+    }
+    // An open tool block with whole frames only is still truncation.
+    let open = event(
+        "toolUseEvent",
+        json!({"name":"read","toolUseId":"toolu_a","input":"{\"pa"}),
+    );
+    assert_eq!(run_to_eof(&open).last().unwrap()["type"], "error");
+}
+
+#[test]
+fn metadata_stop_reason_maps_without_tool_events() {
+    for (reason, want) in [("TOOL_USE", "tool_use"), ("MAX_TOKENS", "max_tokens")] {
+        let mut bytes = event("assistantResponseEvent", json!({"content":"x"}));
+        bytes.extend(event("metadataEvent", json!({"stopReason":reason})));
+        let ev = run_to_eof(&bytes);
+        assert_eq!(ev[ev.len() - 2]["delta"]["stop_reason"], want);
+    }
+}

@@ -42,6 +42,11 @@ impl FrameDecoder {
         Self { buf: Vec::new() }
     }
 
+    /// Bytes of an unfinished frame are buffered.
+    pub(crate) const fn pending(&self) -> bool {
+        !self.buf.is_empty()
+    }
+
     // shortcut: CRC fields are not verified (TLS covers integrity); verify if frames ever arrive over plain HTTP.
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<Frame>, FrameError> {
         self.buf.extend_from_slice(chunk);
@@ -284,6 +289,25 @@ impl SseTranslator {
         }
     }
 
+    /// `finish` for an upstream that has closed. A reply that never sent `metadataEvent`, left a
+    /// tool block open, or stopped mid-frame was cut short: it ends in an `error` event, never in
+    /// a `message_stop` that would pass the truncation off as a complete reply.
+    pub(crate) fn finish_eof(&mut self, partial_frame: bool) -> Vec<Bytes> {
+        if self.failed || !(partial_frame || self.tool_open.is_some() || self.stop_reason.is_none())
+        {
+            return self.finish();
+        }
+        self.failed = true;
+        let body = anthropic_error_body(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            br#"{"message":"upstream ended mid-reply"}"#,
+        );
+        vec![Bytes::from(format!(
+            "event: error\ndata: {}\n\n",
+            String::from_utf8_lossy(&body)
+        ))]
+    }
+
     pub(crate) fn finish(&mut self) -> Vec<Bytes> {
         let mut out = Vec::new();
         if self.failed {
@@ -296,6 +320,7 @@ impl SseTranslator {
             "tool_use"
         } else {
             match self.stop_reason.as_deref() {
+                Some("TOOL_USE") => "tool_use",
                 Some("MAX_TOKENS" | "LENGTH") => "max_tokens",
                 _ => "end_turn",
             }
@@ -362,7 +387,7 @@ where
                     }
                     None => {
                         ended = true;
-                        queue.extend(t.finish());
+                        queue.extend(t.finish_eof(dec.pending()));
                     }
                 }
             }
