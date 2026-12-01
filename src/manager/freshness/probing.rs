@@ -325,7 +325,12 @@ impl Manager {
                 self.note_5xx_probe(idx, false);
                 self.record_probe(idx, ProbeStatus::Ok, None, None);
                 if for_models.provider == crate::base::provider::Provider::Kiro {
-                    self.refresh_kiro_models(idx, &identity, for_models).await;
+                    // The token that just succeeded: a 401 retry rotated it.
+                    let current = self
+                        .access_token(idx)
+                        .and_then(|t| self.probe_credential(idx, t))
+                        .unwrap_or(for_models);
+                    self.refresh_kiro_models(idx, &identity, current).await;
                 }
                 true
             }

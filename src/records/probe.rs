@@ -507,8 +507,17 @@ impl UsageProber for LiveUsageProber {
     }
 
     fn models(&self, credential: ProbeCredential) -> ModelsFuture {
+        // An Err, not an empty list: a failed read must leave the previous list in place.
         let (Some(client), Some(arn)) = (self.client.clone(), credential.profile_arn) else {
-            return Box::pin(async { Ok(Vec::new()) });
+            return Box::pin(async {
+                Err(ProbeError {
+                    status: None,
+                    message:
+                        "a Kiro row with no profile ARN or HTTP client has no model list to read"
+                            .to_owned(),
+                    retry_after_secs: None,
+                })
+            });
         };
         let origin = self.kiro_origin(&arn, crate::records::kiro_probe::KIRO_MODELS_TARGET);
         Box::pin(async move {
