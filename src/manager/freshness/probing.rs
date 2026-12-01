@@ -284,6 +284,7 @@ impl Manager {
         if !self.is_still_bound(idx, &identity) {
             return false;
         }
+        let for_models = credential.clone();
         let result = self.prober.probe(credential).await;
         let result = match result {
             Err(err) if err.status == Some(401) => {
@@ -323,6 +324,9 @@ impl Manager {
                 // resets it below.
                 self.note_5xx_probe(idx, false);
                 self.record_probe(idx, ProbeStatus::Ok, None, None);
+                if for_models.provider == crate::base::provider::Provider::Kiro {
+                    self.refresh_kiro_models(idx, &identity, for_models).await;
+                }
                 true
             }
             Err(err) => {
@@ -365,6 +369,30 @@ impl Manager {
                 self.record_probe(idx, status, Some(err.message), err.retry_after_secs);
                 false
             }
+        }
+    }
+
+    /// Re-read Kiro row `idx`'s model list beside its credit read. A failure leaves the previous
+    /// list in place and is only logged: the list is a nicety the next probe retries.
+    async fn refresh_kiro_models(
+        &self,
+        idx: usize,
+        identity: &BoundAccount,
+        credential: crate::records::probe::ProbeCredential,
+    ) {
+        match self.prober.models(credential).await {
+            Ok(models) => {
+                if self.is_still_bound(idx, identity)
+                    && let Some(row) = self
+                        .accounts
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get_mut(idx)
+                {
+                    row.kiro_models = models;
+                }
+            }
+            Err(err) => tracing::warn!(error = %err.message, "Kiro model list read failed"),
         }
     }
 

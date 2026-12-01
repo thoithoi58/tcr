@@ -338,6 +338,11 @@ async fn fetch_usage_at(
 /// after any manager lock is released.
 pub type ProbeFuture = Pin<Box<dyn Future<Output = Result<Usage, ProbeError>> + Send>>;
 
+/// Future returned by [`UsageProber::models`].
+pub type ModelsFuture = Pin<
+    Box<dyn Future<Output = Result<Vec<crate::records::kiro_probe::KiroModel>, ProbeError>> + Send>,
+>;
+
 /// What a probe needs to identify itself: the provider picks the endpoint, the bearer pays,
 /// and Codex additionally needs the account header codex sends beside its bearer
 /// ([`crate::base::provider::CODEX_ACCOUNT_HEADER`]).
@@ -354,6 +359,12 @@ pub struct ProbeCredential {
 /// exercised in tests without hitting the network.
 pub trait UsageProber: Send + Sync {
     fn probe(&self, credential: ProbeCredential) -> ProbeFuture;
+
+    /// The models a Kiro credential may call. Provided so a prober that reads nothing from
+    /// Kiro (every test double) answers an empty list without being written to.
+    fn models(&self, _credential: ProbeCredential) -> ModelsFuture {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// The base a Codex probe goes to, for a test to check before anything probes: a wiring
     /// regression would otherwise send that test's fixture bearer to the real backend. `None`
@@ -393,6 +404,18 @@ impl LiveUsageProber {
             anthropic_usage_url: format!("{USAGE_URL}{USAGE_QUERY}"),
             kiro_base: None,
         }
+    }
+
+    /// Where a Kiro call with `target` goes for the profile `arn`: the `kiroUpstream` override,
+    /// else the host of the ARN's region.
+    fn kiro_origin(&self, arn: &str, target: &str) -> String {
+        self.kiro_base.clone().unwrap_or_else(|| {
+            let region = crate::base::provider::kiro_arn_region(arn).unwrap_or("us-east-1");
+            format!(
+                "https://{}",
+                crate::base::provider::kiro_host(target, region)
+            )
+        })
     }
 
     /// Probe Kiro accounts at `base` (the configured `kiroUpstream`) instead of their region's
@@ -457,17 +480,7 @@ impl UsageProber for LiveUsageProber {
                         })
                     });
                 };
-                let origin = self.kiro_base.clone().unwrap_or_else(|| {
-                    let region =
-                        crate::base::provider::kiro_arn_region(&arn).unwrap_or("us-east-1");
-                    format!(
-                        "https://{}",
-                        crate::base::provider::kiro_host(
-                            crate::records::kiro_probe::KIRO_USAGE_TARGET,
-                            region
-                        )
-                    )
-                });
+                let origin = self.kiro_origin(&arn, crate::records::kiro_probe::KIRO_USAGE_TARGET);
                 Box::pin(async move {
                     crate::records::kiro_probe::fetch_usage(
                         &client,
@@ -491,6 +504,22 @@ impl UsageProber for LiveUsageProber {
                 })
             }
         }
+    }
+
+    fn models(&self, credential: ProbeCredential) -> ModelsFuture {
+        let (Some(client), Some(arn)) = (self.client.clone(), credential.profile_arn) else {
+            return Box::pin(async { Ok(Vec::new()) });
+        };
+        let origin = self.kiro_origin(&arn, crate::records::kiro_probe::KIRO_MODELS_TARGET);
+        Box::pin(async move {
+            crate::records::kiro_probe::fetch_models(
+                &client,
+                &origin,
+                &credential.access_token,
+                &arn,
+            )
+            .await
+        })
     }
 
     #[cfg(test)]

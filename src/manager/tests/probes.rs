@@ -1106,3 +1106,52 @@ async fn probe_transport_failure_is_visible_error() {
         "a transport failure must stay a visible error, not a soft busy"
     );
 }
+
+/// A Kiro management origin answering both reads a probe pass makes, told apart by target.
+fn kiro_management_origin(
+    models: Arc<AtomicUsize>,
+) -> crate::test_support::stub_upstream::StubAddr {
+    let app = axum::Router::new().fallback(axum::routing::any(
+        move |req: axum::extract::Request| {
+            let models = Arc::clone(&models);
+            async move {
+                let target = req.headers()["x-amz-target"].to_str().unwrap().to_string();
+                if target == crate::records::kiro_probe::KIRO_MODELS_TARGET {
+                    models.fetch_add(1, Ordering::SeqCst);
+                    r#"{"models":[{"modelId":"claude-opus-4.5","tokenLimits":{"maxInputTokens":200000}}]}"#
+                } else {
+                    r#"{"usageBreakdownList":[{"resourceType":"CREDIT","currentUsage":1,"usageLimit":10}]}"#
+                }
+            }
+        },
+    ));
+    crate::test_support::stub_upstream::http(app)
+}
+
+#[tokio::test]
+async fn kiro_probe_refreshes_models() {
+    let arn = "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE";
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let stub = kiro_management_origin(Arc::clone(&fetches));
+    let kiro = Account {
+        provider: crate::base::provider::Provider::Kiro,
+        access_token: "kiro-access-1".to_string(),
+        expires_at: Some(crate::now_ms() + 3_600_000),
+        kiro_profile_arn: Some(arn.to_string()),
+        ..account("alice@example.com", 0)
+    };
+    let prober = LiveUsageProber::new().with_kiro_base(Some(stub.url()));
+    let manager = build_manager_with_prober(
+        config_with(vec![kiro]),
+        counting_refresher(),
+        Arc::new(prober),
+    );
+    assert!(manager.kiro_model_for(0, "claude-opus-5-5").is_none());
+    manager.probe_account(0).await;
+    let model = manager.kiro_model_for(0, "claude-opus-5-5").unwrap();
+    assert_eq!(
+        (model.id.as_str(), model.max_input_tokens),
+        ("claude-opus-4.5", 200_000)
+    );
+    assert_eq!(fetches.load(Ordering::SeqCst), 1);
+}

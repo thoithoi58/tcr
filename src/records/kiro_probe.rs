@@ -12,6 +12,9 @@ use crate::records::probe::{ProbeError, Usage, UsageBucket};
 /// The control-plane operation that reads a login's credits.
 pub const KIRO_USAGE_TARGET: &str = "AmazonCodeWhispererService.GetUsageLimits";
 
+/// The control-plane operation that lists the models a login may call.
+pub const KIRO_MODELS_TARGET: &str = "KiroControlPlaneBearerService.ListAvailableModels";
+
 /// The length the credit window is reported as: Kiro credits reset monthly, and a fixed 30 days
 /// avoids calendar math (ledger ruling; a 31-day month still reads "30d").
 pub const KIRO_CREDIT_WINDOW_MINUTES: u32 = 30 * 24 * 60;
@@ -81,6 +84,90 @@ pub async fn fetch_usage(
         retry_after_secs: None,
     })?;
     Ok(usage_from_payload(&payload))
+}
+
+/// One model a Kiro login can call, and the input size it accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KiroModel {
+    pub id: String,
+    pub max_input_tokens: u64,
+}
+
+/// Read the models one Kiro account may call, at `origin` (the management host, or the test
+/// override). A model with no `tokenLimits.maxInputTokens` is left out: its size is unknown.
+pub async fn fetch_models(
+    client: &reqwest::Client,
+    origin: &str,
+    access_token: &str,
+    profile_arn: &str,
+) -> Result<Vec<KiroModel>, ProbeError> {
+    let arn: String = form_urlencoded::byte_serialize(profile_arn.as_bytes()).collect();
+    let url = format!(
+        "{}/?origin=KIRO_CLI&profileArn={arn}",
+        origin.trim_end_matches('/')
+    );
+    let response = client
+        .post(&url)
+        .bearer_auth(access_token)
+        .header(
+            crate::base::provider::KIRO_TARGET_HEADER,
+            KIRO_MODELS_TARGET,
+        )
+        .header(reqwest::header::CONTENT_TYPE, "application/x-amz-json-1.0")
+        .body(serde_json::json!({"origin": "KIRO_CLI", "profileArn": profile_arn}).to_string())
+        .timeout(crate::base::http_client::PROBE_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| ProbeError {
+            status: None,
+            message: format!("kiro models probe transport: {e}"),
+            retry_after_secs: None,
+        })?;
+    let status = response.status().as_u16();
+    let retry_after_secs = crate::base::http_client::parse_retry_after(response.headers())
+        .and_then(|seconds| u64::try_from(seconds).ok());
+    if !(200..300).contains(&status) {
+        return Err(ProbeError {
+            status: Some(status),
+            message: format!("kiro models probe HTTP {status}"),
+            retry_after_secs,
+        });
+    }
+    let payload: Value = response.json().await.map_err(|e| ProbeError {
+        status: Some(status),
+        message: format!("kiro models probe was not JSON: {e}"),
+        retry_after_secs: None,
+    })?;
+    Ok(payload
+        .get("models")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|m| {
+            Some(KiroModel {
+                id: m.get("modelId")?.as_str()?.to_string(),
+                max_input_tokens: m.get("tokenLimits")?.get("maxInputTokens")?.as_u64()?,
+            })
+        })
+        .collect())
+}
+
+/// The newest Kiro model of the family (`opus`, `sonnet` or `haiku`) named in `requested`:
+/// the highest `claude-<family>-<major>.<minor>` id, compared as numbers. `None` when
+/// `requested` names no family or the account lists none; ids of any other shape are ignored.
+pub fn kiro_model_for<'a>(requested: &str, models: &'a [KiroModel]) -> Option<&'a KiroModel> {
+    let family = ["opus", "sonnet", "haiku"]
+        .into_iter()
+        .find(|f| requested.contains(f))?;
+    let prefix = format!("claude-{family}-");
+    models
+        .iter()
+        .filter_map(|m| {
+            let (major, minor) = m.id.strip_prefix(&prefix)?.split_once('.')?;
+            Some(((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?), m))
+        })
+        .max_by_key(|(version, _)| *version)
+        .map(|(_, m)| m)
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -249,5 +336,76 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.status, Some(401));
+    }
+
+    fn model(id: &str, max_input_tokens: u64) -> KiroModel {
+        KiroModel {
+            id: id.to_string(),
+            max_input_tokens,
+        }
+    }
+
+    #[test]
+    fn kiro_model_for_picks_newest_of_family() {
+        let models = vec![
+            model("claude-opus-4.5", 200_000),
+            model("claude-sonnet-4.6", 1_000_000),
+            model("claude-sonnet-4.5", 200_000),
+            model("claude-haiku-4.5", 200_000),
+            model("deepseek-3.2", 128_000),
+            model("auto", 1_000_000),
+        ];
+        let pick = |requested| {
+            kiro_model_for(requested, &models).map(|m| (m.id.as_str(), m.max_input_tokens))
+        };
+        assert_eq!(pick("claude-opus-5-5"), Some(("claude-opus-4.5", 200_000)));
+        assert_eq!(
+            pick("claude-sonnet-5-5"),
+            Some(("claude-sonnet-4.6", 1_000_000))
+        );
+        assert_eq!(
+            pick("claude-haiku-5-5"),
+            Some(("claude-haiku-4.5", 200_000))
+        );
+        assert_eq!(pick("claude-fable-5-2"), None);
+        assert_eq!(pick("auto"), None);
+        let tens = vec![model("claude-opus-4.9", 1), model("claude-opus-4.10", 2)];
+        assert_eq!(
+            kiro_model_for("claude-opus-4-1", &tens).map(|m| m.id.as_str()),
+            Some("claude-opus-4.10")
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_models_reads_ids_and_limits() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let stub = origin(
+            200,
+            r#"{"models":[{"modelId":"claude-opus-4.5","tokenLimits":{"maxInputTokens":200000}},
+                {"modelId":"auto","tokenLimits":{"maxInputTokens":1000000}},{"modelId":"no-limits"}]}"#,
+            Arc::clone(&seen),
+        );
+        let models = fetch_models(&client(), &stub.url(), "kiro-access-1", ARN)
+            .await
+            .unwrap();
+        assert_eq!(
+            models,
+            vec![model("claude-opus-4.5", 200_000), model("auto", 1_000_000)]
+        );
+        let (uri, head, _) = seen.lock().unwrap()[0].clone();
+        assert_eq!(
+            uri,
+            "/?origin=KIRO_CLI&profileArn=arn%3Aaws%3Acodewhisperer%3Aus-east-1%3A111111111111%3Aprofile%2FTESTPROFILE"
+        );
+        assert_eq!(head, format!("{KIRO_MODELS_TARGET} Bearer kiro-access-1"));
+    }
+
+    #[tokio::test]
+    async fn fetch_models_error_keeps_its_status() {
+        let stub = origin(403, r#"{}"#, Arc::new(Mutex::new(Vec::new())));
+        let error = fetch_models(&client(), &stub.url(), "kiro-access-1", ARN)
+            .await
+            .unwrap_err();
+        assert_eq!(error.status, Some(403));
     }
 }

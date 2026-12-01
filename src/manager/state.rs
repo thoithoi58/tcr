@@ -262,6 +262,19 @@ impl Manager {
         self.account(idx, |a| a.kiro_profile_arn.clone()).flatten()
     }
 
+    /// The newest model of `requested`'s family that Kiro row `idx` may call
+    /// ([`crate::records::kiro_probe::kiro_model_for`]); `None` before its list is read.
+    pub fn kiro_model_for(
+        &self,
+        idx: usize,
+        requested: &str,
+    ) -> Option<crate::records::kiro_probe::KiroModel> {
+        self.account(idx, |a| {
+            crate::records::kiro_probe::kiro_model_for(requested, &a.kiro_models).cloned()
+        })
+        .flatten()
+    }
+
     /// The pooled `account_uuid` to inject for account `idx` (a clone — the
     /// request outlives the lock). `None` when the account has no configured
     /// UUID, in which case the proxy leaves the body unchanged.
