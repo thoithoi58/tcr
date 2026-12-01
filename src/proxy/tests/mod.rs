@@ -14,6 +14,7 @@ mod codex_wire;
 mod control_routes;
 mod failover;
 mod kiro_bridge_reply;
+mod kiro_bridge_request;
 mod kiro_holds;
 mod kiro_routing;
 mod kiro_wire;
