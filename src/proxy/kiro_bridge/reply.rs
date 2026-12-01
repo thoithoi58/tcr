@@ -1,0 +1,442 @@
+//! Kiro's reply, rewritten as an Anthropic Messages reply. Kiro answers in AWS event-stream
+//! frames (binary, length-prefixed); Claude Code expects `event:`/`data:` SSE. `FrameDecoder`
+//! cuts frames out of arbitrary chunk boundaries, `SseTranslator` maps each frame to the SSE
+//! events it implies, and `sse_to_message` folds that SSE into one JSON message for callers
+//! that did not ask to stream. Reasoning frames are dropped on purpose: Claude Code only sees
+//! the answer, never a `thinking` block it did not request.
+
+use std::collections::VecDeque;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use axum::body::Bytes;
+use futures::{Stream, StreamExt, stream};
+use hyper::StatusCode;
+use serde_json::{Value, json};
+
+/// One decoded event-stream frame: the headers the translator reads, and the raw payload.
+pub(crate) struct Frame {
+    /// `:event-type`, or `None` on a frame without one.
+    pub event_type: Option<String>,
+    /// `:exception-type`, set only on an exception frame (`:message-type` = `exception`).
+    pub exception_type: Option<String>,
+    pub payload: Bytes,
+}
+
+#[derive(Debug)]
+pub(crate) struct FrameError(pub &'static str);
+
+/// Reassembles frames from a byte stream whose chunks do not line up with frame boundaries.
+pub(crate) struct FrameDecoder {
+    buf: Vec<u8>,
+}
+
+/// Prelude: total length, headers length, prelude CRC. A message CRC trails the payload.
+const PRELUDE: usize = 12;
+const TRAILER: usize = 4;
+/// Far above any real frame; a length past it is a corrupt stream, not a big reply.
+const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+impl FrameDecoder {
+    pub(crate) const fn new() -> Self {
+        Self { buf: Vec::new() }
+    }
+
+    // shortcut: CRC fields are not verified (TLS covers integrity); verify if frames ever arrive over plain HTTP.
+    pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<Frame>, FrameError> {
+        self.buf.extend_from_slice(chunk);
+        let mut frames = Vec::new();
+        let mut at = 0;
+        while let Some(head) = self.buf.get(at..at + PRELUDE) {
+            let total = be32(&head[0..4]);
+            let headers_len = be32(&head[4..8]);
+            if !(PRELUDE + TRAILER..=MAX_FRAME).contains(&total)
+                || headers_len > total - PRELUDE - TRAILER
+            {
+                return Err(FrameError("implausible frame length"));
+            }
+            let Some(frame) = self.buf.get(at..at + total) else {
+                break;
+            };
+            let headers = &frame[PRELUDE..PRELUDE + headers_len];
+            let payload = &frame[PRELUDE + headers_len..total - TRAILER];
+            frames.push(parse_frame(headers, payload)?);
+            at += total;
+        }
+        self.buf.drain(..at);
+        Ok(frames)
+    }
+}
+
+const fn be32(b: &[u8]) -> usize {
+    u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize
+}
+
+fn parse_frame(mut h: &[u8], payload: &[u8]) -> Result<Frame, FrameError> {
+    let (mut event_type, mut exception_type, mut message_type) = (None, None, None);
+    while let Some((&name_len, rest)) = h.split_first() {
+        let name_len = usize::from(name_len);
+        let name = rest.get(..name_len).ok_or(FrameError("truncated header"))?;
+        let rest = &rest[name_len..];
+        let (&kind, rest) = rest.split_first().ok_or(FrameError("truncated header"))?;
+        // Types 0/1 (bool) carry no value; the rest are fixed-width or u16-length-prefixed.
+        let (value, rest) = match kind {
+            0 | 1 => (&rest[..0], rest),
+            2 => split(rest, 1)?,
+            3 => split(rest, 2)?,
+            4 => split(rest, 4)?,
+            5 | 8 => split(rest, 8)?,
+            9 => split(rest, 16)?,
+            6 | 7 => {
+                let len = usize::from(u16::from_be_bytes([
+                    *rest.first().ok_or(FrameError("truncated header"))?,
+                    *rest.get(1).ok_or(FrameError("truncated header"))?,
+                ]));
+                split(&rest[2..], len)?
+            }
+            _ => return Err(FrameError("unknown header type")),
+        };
+        h = rest;
+        if kind == 7 {
+            let text = String::from_utf8_lossy(value).into_owned();
+            match name {
+                b":event-type" => event_type = Some(text),
+                b":exception-type" => exception_type = Some(text),
+                b":message-type" => message_type = Some(text),
+                _ => {}
+            }
+        }
+    }
+    // Only an exception frame keeps its `:exception-type`; a stray one elsewhere is noise.
+    if message_type.as_deref() != Some("exception") {
+        exception_type = None;
+    } else if exception_type.is_none() {
+        exception_type = Some(String::new());
+    }
+    Ok(Frame {
+        event_type,
+        exception_type,
+        payload: Bytes::copy_from_slice(payload),
+    })
+}
+
+fn split(b: &[u8], n: usize) -> Result<(&[u8], &[u8]), FrameError> {
+    (b.len() >= n)
+        .then(|| b.split_at(n))
+        .ok_or(FrameError("truncated header"))
+}
+
+static NEXT_MESSAGE: AtomicU64 = AtomicU64::new(1);
+
+/// Maps Kiro frames to the Anthropic SSE events they imply, one `Bytes` per complete event.
+pub(crate) struct SseTranslator {
+    model: String,
+    max_input_tokens: u64,
+    id: String,
+    started: bool,
+    failed: bool,
+    next_index: u32,
+    text_open: Option<u32>,
+    tool_open: Option<(String, u32)>,
+    saw_tool: bool,
+    stop_reason: Option<String>,
+    context_pct: f64,
+    out_chars: u64,
+}
+
+fn sse(event: &str, data: &Value) -> Bytes {
+    Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
+}
+
+impl SseTranslator {
+    pub(crate) fn new(model: &str, max_input_tokens: u64) -> Self {
+        Self {
+            model: model.to_owned(),
+            max_input_tokens,
+            id: format!("msg_kiro_{}", NEXT_MESSAGE.fetch_add(1, Ordering::Relaxed)),
+            started: false,
+            failed: false,
+            next_index: 0,
+            text_open: None,
+            tool_open: None,
+            saw_tool: false,
+            stop_reason: None,
+            context_pct: 0.0,
+            out_chars: 0,
+        }
+    }
+
+    pub(crate) fn on_frame(&mut self, frame: &Frame) -> Vec<Bytes> {
+        let mut out = Vec::new();
+        if self.failed {
+            return out;
+        }
+        if let Some(kind) = &frame.exception_type {
+            let status = match kind.as_str() {
+                k if k.contains("Throttling") => StatusCode::TOO_MANY_REQUESTS,
+                k if k.contains("AccessDenied") => StatusCode::FORBIDDEN,
+                k if k.contains("Validation") => StatusCode::BAD_REQUEST,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            self.failed = true;
+            let body = anthropic_error_body(status, &frame.payload);
+            out.push(Bytes::from(format!(
+                "event: error\ndata: {}\n\n",
+                String::from_utf8_lossy(&body)
+            )));
+            return out;
+        }
+        self.start(&mut out);
+        let body: Value = serde_json::from_slice(&frame.payload).unwrap_or(Value::Null);
+        match frame.event_type.as_deref() {
+            Some("assistantResponseEvent") => {
+                if let Some(text) = body["content"].as_str().filter(|t| !t.is_empty()) {
+                    self.close_tool(&mut out);
+                    let index = *self.text_open.get_or_insert_with(|| {
+                        let i = self.next_index;
+                        self.next_index += 1;
+                        out.push(sse(
+                            "content_block_start",
+                            &json!({"type":"content_block_start","index":i,"content_block":{"type":"text","text":""}}),
+                        ));
+                        i
+                    });
+                    self.out_chars += text.chars().count() as u64;
+                    out.push(sse(
+                        "content_block_delta",
+                        &json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":text}}),
+                    ));
+                }
+            }
+            Some("toolUseEvent") => self.on_tool_use(&body, &mut out),
+            Some("metadataEvent") => {
+                if let Some(r) = body["stopReason"].as_str() {
+                    self.stop_reason = Some(r.to_owned());
+                }
+            }
+            Some("contextUsageEvent") => {
+                self.context_pct = body["contextUsagePercentage"].as_f64().unwrap_or(0.0);
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn on_tool_use(&mut self, body: &Value, out: &mut Vec<Bytes>) {
+        self.close_text(out);
+        if let Some(id) = body["toolUseId"].as_str()
+            && self.tool_open.as_ref().is_none_or(|(open, _)| open != id)
+        {
+            self.close_tool(out);
+            let index = self.next_index;
+            self.next_index += 1;
+            self.saw_tool = true;
+            self.tool_open = Some((id.to_owned(), index));
+            out.push(sse(
+                "content_block_start",
+                &json!({"type":"content_block_start","index":index,"content_block":{
+                    "type":"tool_use","id":id,"name":body["name"].as_str().unwrap_or(""),"input":{}}}),
+            ));
+        }
+        let Some((_, index)) = self.tool_open else {
+            return;
+        };
+        if let Some(input) = body["input"].as_str().filter(|s| !s.is_empty()) {
+            self.out_chars += input.chars().count() as u64;
+            out.push(sse(
+                "content_block_delta",
+                &json!({"type":"content_block_delta","index":index,"delta":{"type":"input_json_delta","partial_json":input}}),
+            ));
+        }
+        if body["stop"].as_bool() == Some(true) {
+            self.close_tool(out);
+        }
+    }
+
+    fn start(&mut self, out: &mut Vec<Bytes>) {
+        if !self.started {
+            self.started = true;
+            out.push(sse(
+                "message_start",
+                &json!({"type":"message_start","message":{
+                    "id":self.id,"type":"message","role":"assistant","model":self.model,
+                    "content":[],"stop_reason":null,"stop_sequence":null,
+                    "usage":{"input_tokens":0,"output_tokens":0}}}),
+            ));
+        }
+    }
+
+    fn close_text(&mut self, out: &mut Vec<Bytes>) {
+        if let Some(index) = self.text_open.take() {
+            out.push(sse(
+                "content_block_stop",
+                &json!({"type":"content_block_stop","index":index}),
+            ));
+        }
+    }
+
+    fn close_tool(&mut self, out: &mut Vec<Bytes>) {
+        if let Some((_, index)) = self.tool_open.take() {
+            out.push(sse(
+                "content_block_stop",
+                &json!({"type":"content_block_stop","index":index}),
+            ));
+        }
+    }
+
+    pub(crate) fn finish(&mut self) -> Vec<Bytes> {
+        let mut out = Vec::new();
+        if self.failed {
+            return out;
+        }
+        self.start(&mut out);
+        self.close_text(&mut out);
+        self.close_tool(&mut out);
+        let stop = if self.saw_tool {
+            "tool_use"
+        } else {
+            match self.stop_reason.as_deref() {
+                Some("MAX_TOKENS" | "LENGTH") => "max_tokens",
+                _ => "end_turn",
+            }
+        };
+        let input = (self.context_pct / 100.0 * self.max_input_tokens as f64).round() as u64;
+        out.push(sse(
+            "message_delta",
+            &json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},
+                "usage":{"input_tokens":input,"output_tokens":self.out_chars / 4}}),
+        ));
+        out.push(sse("message_stop", &json!({"type":"message_stop"})));
+        out
+    }
+}
+
+type Upstream<S> = (
+    Pin<Box<S>>,
+    FrameDecoder,
+    SseTranslator,
+    VecDeque<Bytes>,
+    bool,
+);
+
+/// Drives `upstream` through the decoder and translator. A transport or framing failure ends
+/// the stream with an `io::Error`, which the client sees as a truncated reply.
+pub(crate) fn translate_stream<S>(
+    upstream: S,
+    t: SseTranslator,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>>
+where
+    S: Stream<Item = Result<Bytes, reqwest::Error>>,
+{
+    let init: Upstream<S> = (
+        Box::pin(upstream),
+        FrameDecoder::new(),
+        t,
+        VecDeque::new(),
+        false,
+    );
+    stream::unfold(
+        init,
+        |(mut up, mut dec, mut t, mut queue, mut ended)| async move {
+            loop {
+                if let Some(b) = queue.pop_front() {
+                    return Some((Ok(b), (up, dec, t, queue, ended)));
+                }
+                if ended {
+                    return None;
+                }
+                match up.next().await {
+                    Some(Ok(chunk)) => match dec.push(&chunk) {
+                        Ok(frames) => queue.extend(frames.iter().flat_map(|f| t.on_frame(f))),
+                        Err(e) => {
+                            ended = true;
+                            return Some((
+                                Err(std::io::Error::other(e.0)),
+                                (up, dec, t, queue, ended),
+                            ));
+                        }
+                    },
+                    Some(Err(e)) => {
+                        ended = true;
+                        return Some((Err(std::io::Error::other(e)), (up, dec, t, queue, ended)));
+                    }
+                    None => {
+                        ended = true;
+                        queue.extend(t.finish());
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// Folds translated SSE into the single JSON message a non-streaming call returns. An `error`
+/// event wins: the whole call failed, so its body is returned instead of a partial message.
+pub(crate) fn sse_to_message(sse: &[u8]) -> Value {
+    let mut msg = json!({"type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":0,"output_tokens":0}});
+    let mut blocks: Vec<Value> = Vec::new();
+    let mut partial: Vec<String> = Vec::new();
+    for ev in String::from_utf8_lossy(sse).split("\n\n") {
+        let Some(data) = ev.lines().find_map(|l| l.strip_prefix("data: ")) else {
+            continue;
+        };
+        let Ok(d) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        match d["type"].as_str() {
+            Some("error") => return d,
+            Some("message_start") => {
+                for k in ["id", "model"] {
+                    msg[k] = d["message"][k].clone();
+                }
+            }
+            Some("content_block_start") => {
+                blocks.push(d["content_block"].clone());
+                partial.push(String::new());
+            }
+            Some("content_block_delta") => {
+                let i = d["index"].as_u64().unwrap_or(0) as usize;
+                let (Some(block), Some(buf)) = (blocks.get_mut(i), partial.get_mut(i)) else {
+                    continue;
+                };
+                if let Some(t) = d["delta"]["text"].as_str() {
+                    let cur = block["text"].as_str().unwrap_or("");
+                    block["text"] = Value::from(format!("{cur}{t}"));
+                } else if let Some(p) = d["delta"]["partial_json"].as_str() {
+                    buf.push_str(p);
+                }
+            }
+            Some("message_delta") => {
+                msg["stop_reason"] = d["delta"]["stop_reason"].clone();
+                msg["usage"] = d["usage"].clone();
+            }
+            _ => {}
+        }
+    }
+    for (block, buf) in blocks.iter_mut().zip(&partial) {
+        if block["type"] == "tool_use" {
+            block["input"] = serde_json::from_str(buf).unwrap_or_else(|_| json!({}));
+        }
+    }
+    msg["content"] = Value::Array(blocks);
+    msg
+}
+
+/// Kiro's error body in Anthropic's error envelope, status mapped to the nearest error type.
+pub(crate) fn anthropic_error_body(status: StatusCode, kiro_body: &[u8]) -> Bytes {
+    let kind = match status.as_u16() {
+        429 => "rate_limit_error",
+        402 | 403 => "permission_error",
+        400 => "invalid_request_error",
+        _ => "api_error",
+    };
+    let message = serde_json::from_slice::<Value>(kiro_body)
+        .ok()
+        .and_then(|v| {
+            ["message", "Message"]
+                .iter()
+                .find_map(|k| v[k].as_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| String::from_utf8_lossy(kiro_body).into_owned());
+    Bytes::from(json!({"type":"error","error":{"type":kind,"message":message}}).to_string())
+}

@@ -67,6 +67,11 @@ use crate::stores::bound_tokens::BoundTokenKind;
 
 mod client_error;
 mod kiro;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired in by the Kiro bridge proxy task")
+)]
+mod kiro_bridge;
 mod ladder;
 pub mod live_client;
 pub mod mitm;
