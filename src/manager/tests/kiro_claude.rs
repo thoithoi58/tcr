@@ -189,3 +189,28 @@ fn revalidation_rekeys_an_oversize_kiro_pin() {
     assert_eq!(got, Some(0));
     assert_eq!(pin_of(&manager, 7), Some(0));
 }
+
+/// **A kiro-cli pool is ordered as before this key existed.** The unmetered-Kiro tie applies
+/// only to a bridged Claude ask: for a plain `Provider::Kiro` ask an unmetered row keeps its
+/// unknown-reset terms and wins every pick over a metered one.
+#[test]
+fn kiro_cli_pool_keeps_unmetered_first() {
+    let manager = fleet(vec![kiro_row("metered"), kiro_row("unmetered")], false);
+    manager.accounts.write().unwrap()[0].quota.kiro_metered = Some(true);
+    known_weekly(&manager, 0, 0.10);
+    manager.accounts.write().unwrap()[1].quota.kiro_metered = Some(false);
+    for _ in 0..50 {
+        let got = manager.select_with_group(
+            &HashSet::new(),
+            OffsetDateTime::now_utc(),
+            None,
+            None,
+            ProviderAsk::from(Provider::Kiro),
+            "/",
+            Some(crate::base::provider::KIRO_CHAT_TARGET),
+            None,
+            None,
+        );
+        assert_eq!(got, Some(1));
+    }
+}

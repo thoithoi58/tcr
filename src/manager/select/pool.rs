@@ -126,7 +126,7 @@ impl Manager {
             }
             candidates.push(idx);
         }
-        self.reset_terms(accounts, &candidates, ask.now)
+        self.reset_terms(accounts, &candidates, ask)
             .into_iter()
             .min_by_key(|&(idx, tier, reset)| {
                 let account = &accounts[idx];
@@ -148,13 +148,19 @@ impl Manager {
     /// Except an unmetered Kiro row's: it has no weekly window ever, so scored as unknown it would
     /// win every pick. It takes the best metered candidate's terms instead, ties with it, and the
     /// `last_selected_seq` LRU gives it its share. A metered Kiro row's credit window rides the
-    /// weekly slot and ranks as its own.
+    /// weekly slot and ranks as its own. An unprobed Kiro row (`kiro_metered` unknown) counts as
+    /// unmetered.
+    ///
+    /// The tie applies only to a bridged Claude ask (`claude_on_kiro`): every other ask, a
+    /// kiro-cli pool included, keeps each row's own terms, as before `kiroServesClaude` existed.
     pub(super) fn reset_terms(
         &self,
         accounts: &[AccountRuntime],
         candidates: &[usize],
-        now: OffsetDateTime,
+        ask: &PoolAsk<'_>,
     ) -> Vec<(usize, i64, i128)> {
+        let now = ask.now;
+        let bridged = ask.provider_ask.claude_on_kiro.is_some();
         let own = |account: &AccountRuntime| {
             let reset = account
                 .quota
@@ -163,7 +169,8 @@ impl Manager {
             (self.reset_urgency_tier(account, now), reset)
         };
         let unmetered = |account: &AccountRuntime| {
-            account.provider == crate::base::provider::Provider::Kiro
+            bridged
+                && account.provider == crate::base::provider::Provider::Kiro
                 && account.quota.kiro_metered != Some(true)
         };
         let metered = || {
@@ -214,7 +221,7 @@ impl Manager {
             .filter(|&(idx, account)| self.pool_candidate(PoolPass::LeastLoaded, idx, account, ask))
             .map(|(idx, _)| idx)
             .collect();
-        self.reset_terms(accounts, &candidates, ask.now)
+        self.reset_terms(accounts, &candidates, ask)
             .into_iter()
             .min_by_key(|&(idx, tier, reset)| {
                 let account = &accounts[idx];
