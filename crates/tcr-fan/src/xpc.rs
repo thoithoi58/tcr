@@ -764,7 +764,7 @@ mod tests {
     #[test]
     fn a_missing_service_fails_within_the_deadline() {
         let client = Client::connect(
-            "io.github.dhkts1.tcr.test-no-such-service",
+            "io.github.thoithoi58.tcr.test-no-such-service",
             crate::identity::FanIdentity::Dev.helper_requirement(),
             |_error| {},
         )
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn a_requirement_that_does_not_parse_is_refused_before_activation() {
         let outcome = Client::connect(
-            "io.github.dhkts1.tcr.test-no-such-service",
+            "io.github.thoithoi58.tcr.test-no-such-service",
             "anchor apple generic and identifier",
             |_error| {},
         );

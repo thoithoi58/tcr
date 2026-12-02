@@ -367,7 +367,7 @@ follow `XDG_CONFIG_HOME`. The cache directory is `$XDG_CACHE_HOME/tcr` when that
 
 TcrBar adds three things of its own: `/Applications/TcrBar.app`, which carries its own copy
 of `tcr` and prefers it over the one on your `PATH`; its preferences, in the
-`io.github.dhkts1.tcrbar` defaults domain; and a login item, if you turned on launch at
+`io.github.thoithoi58.tcrbar` defaults domain; and a login item, if you turned on launch at
 login. The proxy it runs uses the same config and cache files as the CLI.
 
 ## Verifying a download
@@ -420,7 +420,7 @@ Nothing below runs for you; there is no uninstall command for the CLI.
 3. **Remove TcrBar,** on macOS. From a checkout of this repository,
    `apps/macos/scripts/uninstall.sh` quits TcrBar, which also stops any proxy it was running,
    unregisters the login item and deletes `/Applications/TcrBar.app`. It keeps TcrBar's
-   preferences; `defaults delete io.github.dhkts1.tcrbar` clears them.
+   preferences; `defaults delete io.github.thoithoi58.tcrbar` clears them.
 4. **Delete the config.** `~/.config/tcr.json` holds working credentials for every account in
    the pool, and they stay valid after `tcr` is gone. Delete it, any `.tcr.json.tcr-*.tmp` and
    `tcr-codex-login.*` folder beside it, and the other `~/.config` files in the table above.

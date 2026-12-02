@@ -6,7 +6,7 @@ import ServiceManagement
 /// status|register|unregister`.
 ///
 /// TcrBar never talks to the helper. The proxy does (`tcr`, signed
-/// `io.github.dhkts1.tcr`), and the helper accepts nobody else. What TcrBar
+/// `io.github.thoithoi58.tcr`), and the helper accepts nobody else. What TcrBar
 /// owns is the registration, because only an app can register a daemon from
 /// its own bundle, and only macOS knows whether the operator approved it.
 ///
@@ -75,7 +75,7 @@ public enum FanHelperRegistration {
     /// identifier. Must equal `FanIdentity::Release.helper_label()` in
     /// `crates/tcr-fan/src/identity.rs` and the plist in
     /// `apps/macos/LaunchDaemons/`.
-    public static let releaseLabel = "io.github.dhkts1.tcrbar.fanhelper"
+    public static let releaseLabel = "io.github.thoithoi58.tcrbar.fanhelper"
     /// The dev build's: the same with `.dev`.
     public static let devLabel = releaseLabel + ".dev"
 

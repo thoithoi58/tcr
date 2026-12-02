@@ -236,7 +236,7 @@ fn built_binary_path(root: &Path) -> anyhow::Result<PathBuf> {
 
 /// `owner/repo` the releases are published under. Kept as one constant so the
 /// API URL and the asset URL can never drift apart.
-const RELEASE_REPO: &str = "dhkts1/tcr";
+const RELEASE_REPO: &str = "thoithoi58/tcr";
 
 /// The installer asset name `dist` publishes with every release.
 const INSTALLER_ASSET: &str = "tcr-installer.sh";
@@ -729,7 +729,7 @@ fn update_installed(force: bool) -> anyhow::Result<()> {
 /// resolves a URL scheme to whatever app claims it, so a bundle that is not
 /// TcrBar gets the instructional message instead of a request we cannot reason
 /// about.
-const TCRBAR_BUNDLE_ID: &str = "io.github.dhkts1.tcrbar";
+const TCRBAR_BUNDLE_ID: &str = "io.github.thoithoi58.tcrbar";
 
 /// The URL TcrBar registers for "check for updates now". Fixed contract; the
 /// URL carries no arguments.

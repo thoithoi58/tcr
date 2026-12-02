@@ -79,16 +79,16 @@ readonly required_cert_class="Developer ID Application"
 # fan helper accepts calls only from code signed under this exact name, so it
 # must match what build-tcrbar.sh gives a Developer ID build
 # (`fan_identity_suffix`). Changing it here strands every installed helper.
-readonly tcr_release_identifier="io.github.dhkts1.tcr"
+readonly tcr_release_identifier="io.github.thoithoi58.tcr"
 
 # The root fan helper's label, which is also its signing identifier
 # (`FanIdentity::helper_label` in crates/tcr-fan/src/identity.rs). The proxy talks
 # only to a helper signed under this exact name.
-readonly fan_helper_release_identifier="io.github.dhkts1.tcrbar.fanhelper"
+readonly fan_helper_release_identifier="io.github.thoithoi58.tcrbar.fanhelper"
 
 # The shipping app's bundle id, which the helper's LaunchDaemon plist names as
 # its associated bundle.
-readonly app_release_identifier="io.github.dhkts1.tcrbar"
+readonly app_release_identifier="io.github.thoithoi58.tcrbar"
 
 die() { printf 'ERROR: %s\n' "$@" >&2; exit 1; }
 stage() { printf '\n==> %s\n' "$1"; }

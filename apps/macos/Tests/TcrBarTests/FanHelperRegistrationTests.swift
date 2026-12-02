@@ -30,16 +30,16 @@ final class FanHelperRegistrationTests: XCTestCase {
         let key = FanHelperRegistration.infoPlistKey
         XCTAssertEqual(
             FanHelperRegistration.label(fromInfo: [
-                "CFBundleIdentifier": "io.github.dhkts1.tcrbar",
-                key: "io.github.dhkts1.tcrbar.fanhelper.dev",
+                "CFBundleIdentifier": "io.github.thoithoi58.tcrbar",
+                key: "io.github.thoithoi58.tcrbar.fanhelper.dev",
             ]),
-            "io.github.dhkts1.tcrbar.fanhelper.dev")
+            "io.github.thoithoi58.tcrbar.fanhelper.dev")
         XCTAssertEqual(
-            FanHelperRegistration.label(fromInfo: [key: "io.github.dhkts1.tcrbar.fanhelper"]),
-            "io.github.dhkts1.tcrbar.fanhelper")
+            FanHelperRegistration.label(fromInfo: [key: "io.github.thoithoi58.tcrbar.fanhelper"]),
+            "io.github.thoithoi58.tcrbar.fanhelper")
         XCTAssertEqual(
             FanHelperRegistration.plistName(forLabel: FanHelperRegistration.devLabel),
-            "io.github.dhkts1.tcrbar.fanhelper.dev.plist")
+            "io.github.thoithoi58.tcrbar.fanhelper.dev.plist")
     }
 
     /// No key, or a value that is not one of the two labels: no label, and
@@ -49,9 +49,9 @@ final class FanHelperRegistrationTests: XCTestCase {
         let key = FanHelperRegistration.infoPlistKey
         XCTAssertNil(FanHelperRegistration.label(fromInfo: nil))
         XCTAssertNil(
-            FanHelperRegistration.label(fromInfo: ["CFBundleIdentifier": "io.github.dhkts1.tcrbar.dev"]))
+            FanHelperRegistration.label(fromInfo: ["CFBundleIdentifier": "io.github.thoithoi58.tcrbar.dev"]))
         XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: ""]))
-        XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: "io.github.dhkts1.tcrbar.fanhelper.beta"]))
+        XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: "io.github.thoithoi58.tcrbar.fanhelper.beta"]))
         XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: 1]))
         XCTAssertEqual(FanHelperRegistration.status(label: nil), .noLabel)
         XCTAssertEqual(FanHelperRegistration.Status.noLabel.word, "noLabel")

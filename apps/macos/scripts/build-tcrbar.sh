@@ -28,7 +28,7 @@ app_name="TcrBar"
 # TCRBAR_DEV_BUILD=1 gives a non-shipping build its own identity so it can never
 # be the second process in that race again. Unset means the shipping id: a dev
 # bundle must be an explicit choice, and the build echoes which one it used.
-bundle_id="io.github.dhkts1.tcrbar"
+bundle_id="io.github.thoithoi58.tcrbar"
 if [ "${TCRBAR_DEV_BUILD:-0}" = "1" ]; then
   bundle_id="$bundle_id.dev"
 fi
@@ -69,7 +69,7 @@ peer_url_scheme="tcr"
 # CLI-only release can no longer become the feed. raw.githubusercontent.com
 # needs no GitHub Pages configuration — it serves any branch's file content
 # directly.
-feed_url="https://raw.githubusercontent.com/dhkts1/tcr/gh-pages/appcast.xml"
+feed_url="https://raw.githubusercontent.com/thoithoi58/tcr/gh-pages/appcast.xml"
 
 # Build stamp. A missing or unreadable .git must never fail the build.
 #
@@ -282,7 +282,7 @@ echo "    $fan_helper_name: bundled"
 # outright on every one of them. The warning below claimed such a build "can
 # check the feed", which was measured false. An env override still wins, for a
 # build that must carry a different key.
-: "${TCRBAR_SPARKLE_PUBLIC_KEY:=1WZWEwzSEijRarey7qE0a+n4AO/+7e4Fj/nW8Y8ZKMM=}"
+: "${TCRBAR_SPARKLE_PUBLIC_KEY:=Gnj+4a0Ih6omDaGaI+FRPT5SJ60w50fP6ZseiodOUSU=}"
 sparkle_public_key_entry=""
 if [ -n "${TCRBAR_SPARKLE_PUBLIC_KEY:-}" ]; then
   sparkle_public_key_entry="	<key>SUPublicEDKey</key>
@@ -464,8 +464,8 @@ fan_identity_suffix() {
   fi
 }
 fan_suffix="$(fan_identity_suffix "$sign_tier")"
-tcr_identifier="io.github.dhkts1.tcr$fan_suffix"
-fan_helper_label="io.github.dhkts1.tcrbar.fanhelper$fan_suffix"
+tcr_identifier="io.github.thoithoi58.tcr$fan_suffix"
+fan_helper_label="io.github.thoithoi58.tcrbar.fanhelper$fan_suffix"
 
 # The helper's LaunchDaemon plist, written before any signature because the
 # bundle's seal covers it. The checked-in file carries the shipping names; a
@@ -476,7 +476,7 @@ fan_helper_label="io.github.dhkts1.tcrbar.fanhelper$fan_suffix"
 launch_daemons_dir="$app_dir/Contents/Library/LaunchDaemons"
 fan_helper_plist="$launch_daemons_dir/$fan_helper_label.plist"
 mkdir -p "$launch_daemons_dir"
-cp "$pkg_dir/LaunchDaemons/io.github.dhkts1.tcrbar.fanhelper.plist" "$fan_helper_plist"
+cp "$pkg_dir/LaunchDaemons/io.github.thoithoi58.tcrbar.fanhelper.plist" "$fan_helper_plist"
 plutil -replace Label -string "$fan_helper_label" "$fan_helper_plist"
 plutil -replace MachServices -json "{\"$fan_helper_label\": true}" "$fan_helper_plist"
 plutil -replace AssociatedBundleIdentifiers -json "[\"$bundle_id\"]" "$fan_helper_plist"

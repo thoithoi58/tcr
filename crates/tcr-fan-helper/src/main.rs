@@ -14,7 +14,7 @@
 //!
 //! # Who may call
 //!
-//! Only the proxy of this build: `tcr` signed `io.github.dhkts1.tcr` (or `.dev`)
+//! Only the proxy of this build: `tcr` signed `io.github.thoithoi58.tcr` (or `.dev`)
 //! with the project's Developer ID team clause. The requirement is set on the
 //! listener before it is activated, so no message is read from anyone else.
 //! Which build this helper is comes from its own signature
