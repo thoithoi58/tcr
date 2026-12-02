@@ -297,10 +297,18 @@ impl SseTranslator {
         {
             return self.finish();
         }
+        self.fail("upstream ended mid-reply")
+    }
+
+    /// The reply broke (`message` says how): one `error` event, and nothing after it.
+    pub(crate) fn fail(&mut self, message: &str) -> Vec<Bytes> {
+        if self.failed {
+            return Vec::new();
+        }
         self.failed = true;
         let body = anthropic_error_body(
             StatusCode::INTERNAL_SERVER_ERROR,
-            br#"{"message":"upstream ended mid-reply"}"#,
+            json!({ "message": message }).to_string().as_bytes(),
         );
         vec![Bytes::from(format!(
             "event: error\ndata: {}\n\n",
@@ -345,7 +353,8 @@ type Upstream<S> = (
 );
 
 /// Drives `upstream` through the decoder and translator. A transport or framing failure ends
-/// the stream with an `io::Error`, which the client sees as a truncated reply.
+/// the stream in an Anthropic `error` event, so the client reads why the reply stopped; the
+/// stream itself never yields an `Err`.
 pub(crate) fn translate_stream<S>(
     upstream: S,
     t: SseTranslator,
@@ -375,15 +384,12 @@ where
                         Ok(frames) => queue.extend(frames.iter().flat_map(|f| t.on_frame(f))),
                         Err(e) => {
                             ended = true;
-                            return Some((
-                                Err(std::io::Error::other(e.0)),
-                                (up, dec, t, queue, ended),
-                            ));
+                            queue.extend(t.fail(e.0));
                         }
                     },
                     Some(Err(e)) => {
                         ended = true;
-                        return Some((Err(std::io::Error::other(e)), (up, dec, t, queue, ended)));
+                        queue.extend(t.fail(&format!("upstream transport failed: {e}")));
                     }
                     None => {
                         ended = true;

@@ -1,0 +1,310 @@
+//! A Claude `/v1/messages` request served by a Kiro row under `kiroServesClaude`: what the
+//! Kiro stub receives, and what the client gets back. Every value is a fixture; no ARN,
+//! account, token or prompt is real.
+
+use super::*;
+use crate::base::provider::KIRO_CHAT_TARGET;
+use crate::records::kiro_probe::KiroModel;
+use serde_json::Value;
+use std::collections::VecDeque;
+
+const SERVING_ARN: &str = "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE";
+const TEXT: &[u8] = include_bytes!("../../../tests/fixtures/kiro/chat_text.bin");
+
+/// One request as the Kiro stub received it.
+#[derive(Clone, Debug)]
+struct Seen {
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+/// A Kiro origin that answers its script in order, then 200 with the text fixture.
+#[derive(Clone, Default)]
+struct KiroStub {
+    script: Arc<std::sync::Mutex<VecDeque<(u16, &'static str)>>>,
+    seen: Arc<std::sync::Mutex<Vec<Seen>>>,
+}
+
+impl KiroStub {
+    fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+
+    fn serve(&self) -> StubAddr {
+        let this = self.clone();
+        stub::http(
+            Router::new().fallback(axum::routing::any(move |req: Request| {
+                let this = this.clone();
+                async move {
+                    let headers = req.headers().clone();
+                    let body = to_bytes(req.into_body(), MAX_BODY_BYTES).await.unwrap();
+                    this.seen.lock().unwrap().push(Seen { headers, body });
+                    let next = this.script.lock().unwrap().pop_front();
+                    let mut response = match next {
+                        Some((status, body)) => {
+                            let mut r = Response::new(Body::from(body));
+                            *r.status_mut() = StatusCode::from_u16(status).unwrap();
+                            r
+                        }
+                        None => Response::new(Body::from(TEXT)),
+                    };
+                    response.headers_mut().insert(
+                        "content-type",
+                        HeaderValue::from_static("application/vnd.amazon.eventstream"),
+                    );
+                    response
+                }
+            })),
+        )
+    }
+}
+
+/// A fleet over `rows` (`true` = Kiro, `false` = Anthropic), in priority order, the key `on`.
+/// Every Kiro row offers Opus with an input limit of `max_input`.
+fn bridge_fleet(
+    anthropic: &StubAddr,
+    kiro: &StubAddr,
+    rows: &[bool],
+    on: bool,
+    max_input: u64,
+) -> Arc<Manager> {
+    let names: Vec<String> = (0..rows.len())
+        .map(|i| format!("user{i}@example.com"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let manager = fleet_configured(anthropic, &names, |config| {
+        for (i, &is_kiro) in rows.iter().enumerate() {
+            let row = &mut config.accounts[i];
+            row.priority = Some(i as i64);
+            if is_kiro {
+                row.provider = Provider::Kiro;
+                row.access_token = format!("kiro-access-{}", i + 1);
+                row.account_uuid = Some(SERVING_ARN.to_string());
+                row.kiro_profile_arn = Some(SERVING_ARN.to_string());
+            }
+        }
+        config.kiro_upstream = Some(kiro.url());
+        config.kiro_serves_claude = on;
+    });
+    for (i, &is_kiro) in rows.iter().enumerate() {
+        if is_kiro {
+            manager.set_kiro_models_for_test(
+                i,
+                vec![KiroModel {
+                    id: "claude-opus-4.5".to_string(),
+                    max_input_tokens: max_input,
+                }],
+            );
+        }
+    }
+    manager
+}
+
+fn claude_body(stream: bool) -> String {
+    serde_json::json!({
+        "model": "claude-opus-4-5-20251101",
+        "max_tokens": 64,
+        "stream": stream,
+        "messages": [{"role": "user", "content": "hello"}],
+    })
+    .to_string()
+}
+
+async fn post(manager: Arc<Manager>, path: &str, body: &str) -> Response {
+    drive_full(
+        manager,
+        Method::POST,
+        path,
+        Some(loopback_peer()),
+        &[
+            ("content-type", "application/json"),
+            ("anthropic-version", "2023-06-01"),
+        ],
+        body,
+    )
+    .await
+}
+
+fn events(sse: &str) -> Vec<Value> {
+    sse.split("\n\n")
+        .filter_map(|e| e.lines().find_map(|l| l.strip_prefix("data: ")))
+        .map(|d| serde_json::from_str(d).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn claude_request_on_kiro_row_gets_anthropic_sse() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(manager, "/v1/messages", &claude_body(true)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let ev = events(&body_text(response).await);
+    let types: Vec<&str> = ev.iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        types,
+        [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop"
+        ]
+    );
+    assert_eq!(ev[0]["message"]["model"], "claude-opus-4.5");
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 0);
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1);
+    let got = &seen[0];
+    assert_eq!(got.headers["x-amz-target"], KIRO_CHAT_TARGET);
+    assert_eq!(got.headers["authorization"], "Bearer kiro-access-1");
+    assert!(!got.headers.contains_key("anthropic-version"));
+    let sent: Value = serde_json::from_slice(&got.body).unwrap();
+    assert_eq!(sent["profileArn"], SERVING_ARN);
+    assert_eq!(
+        sent["conversationState"]["currentMessage"]["userInputMessage"]["modelId"],
+        "claude-opus-4.5"
+    );
+}
+
+#[tokio::test]
+async fn non_streaming_claude_request_gets_json_message() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(manager, "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "application/json");
+    let msg: Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(msg["type"], "message");
+    assert_eq!(msg["model"], "claude-opus-4.5");
+    assert_eq!(msg["content"][0]["text"], "Hello world");
+    assert_eq!(msg["stop_reason"], "end_turn");
+}
+
+#[tokio::test]
+async fn kiro_402_rotates_to_anthropic() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script
+        .lock()
+        .unwrap()
+        .push_back((402, r#"{"message":"out of credits"}"#));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    let response = post(Arc::clone(&manager), "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 1, "Kiro was tried first");
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+    assert!(
+        manager.snapshot(OffsetDateTime::now_utc()).accounts[0]
+            .rate_limited_until
+            .is_some(),
+        "the Kiro row is held for its credits"
+    );
+}
+
+#[tokio::test]
+async fn kiro_429_becomes_anthropic_rate_limit_error() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script
+        .lock()
+        .unwrap()
+        .push_back((429, r#"{"message":"slow down"}"#));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(manager, "/v1/messages", &claude_body(true)).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(stub.seen().len(), 1, "the Kiro row answered the 429");
+    let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "rate_limit_error");
+}
+
+#[tokio::test]
+async fn kiro_capacity_429_is_forwarded_in_anthropic_shape() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script.lock().unwrap().push_back((
+        429,
+        r#"{"message":"busy","reason":"INSUFFICIENT_MODEL_CAPACITY"}"#,
+    ));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(manager, "/v1/messages", &claude_body(true)).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(body["error"]["type"], "rate_limit_error");
+    assert_eq!(body["error"]["message"], "busy");
+}
+
+#[tokio::test]
+async fn kiro_400_is_forwarded_as_anthropic_error() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script.lock().unwrap().push_back((
+        400,
+        r#"{"message":"bad input","__type":"ValidationException"}"#,
+    ));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(manager, "/v1/messages", &claude_body(true)).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert_eq!(body["error"]["message"], "bad input");
+}
+
+#[tokio::test]
+async fn oversize_request_skips_kiro() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 10);
+    let response = post(manager, "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn count_tokens_never_bridged() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    let response = post(manager, "/v1/messages/count_tokens", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn key_off_is_byte_identical() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], false, 200_000);
+    let (status, body) = drive(
+        manager,
+        Method::POST,
+        "/v1/messages",
+        Some(loopback_peer()),
+        &[("content-type", "application/json")],
+        &claude_body(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        &body[..],
+        br#"{"usage":{"input_tokens":1,"output_tokens":1}}"#
+    );
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+}

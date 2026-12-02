@@ -39,7 +39,7 @@ pub(crate) fn conversation_id_for(session_key: u64) -> String {
 }
 
 /// Errs high so a client budgeting on it never under-counts.
-pub(crate) fn estimate_input_tokens(body_len: usize) -> u64 {
+pub(crate) const fn estimate_input_tokens(body_len: usize) -> u64 {
     body_len as u64 / 3
 }
 

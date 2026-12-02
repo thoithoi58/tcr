@@ -221,8 +221,9 @@ pub(super) struct Wants<'a> {
     pub(super) model: Option<&'a str>,
     /// The session key affinity pins on, if any.
     pub(super) session_key: Option<u64>,
-    /// The request's provider, as `handle` decided it (`Provider::of_request`).
-    pub(super) provider: Provider,
+    /// The request's provider, as `handle` decided it (`Provider::of_request`), and what a Kiro
+    /// row must offer to bridge it.
+    pub(super) provider: crate::base::provider::ProviderAsk<'a>,
     pub(super) path: &'a str,
     /// The request's `x-amz-target`, which names a Kiro call's operation.
     pub(super) target: Option<&'a str>,

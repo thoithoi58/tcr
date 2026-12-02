@@ -244,6 +244,30 @@ async fn translate_stream_flushes_finish_after_upstream_ends() {
     assert_eq!(types(&parse(&out)).last(), Some(&"message_stop"));
 }
 
+/// A framing failure after `message_start` ends the stream in an Anthropic `error` event the
+/// client can read, never a bare transport error that drops the connection.
+#[tokio::test]
+async fn translate_stream_framing_error_becomes_error_event() {
+    use futures::StreamExt;
+    let chunks = [
+        event("assistantResponseEvent", json!({"content":"Hi"})),
+        vec![0xff; 16],
+    ]
+    .map(|c| Ok::<_, reqwest::Error>(Bytes::from(c)));
+    let t = SseTranslator::new("claude-opus-4.5", 200_000);
+    let items: Vec<_> = kiro_bridge::reply::translate_stream(futures::stream::iter(chunks), t)
+        .collect()
+        .await;
+    let out: Vec<u8> = items
+        .into_iter()
+        .flat_map(|r| r.expect("no transport error reaches the client").to_vec())
+        .collect();
+    let ev = parse(&out);
+    assert_eq!(types(&ev).first(), Some(&"message_start"));
+    assert_eq!(types(&ev).last(), Some(&"error"));
+    assert!(!types(&ev).contains(&"message_stop"));
+}
+
 fn run_to_eof(bytes: &[u8]) -> Vec<Value> {
     let mut dec = FrameDecoder::new();
     let mut t = SseTranslator::new("m", 1000);

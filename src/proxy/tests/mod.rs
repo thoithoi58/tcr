@@ -13,6 +13,7 @@ mod codex_usage_and_holds;
 mod codex_wire;
 mod control_routes;
 mod failover;
+mod kiro_bridge_e2e;
 mod kiro_bridge_reply;
 mod kiro_bridge_request;
 mod kiro_holds;

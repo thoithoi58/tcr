@@ -164,6 +164,24 @@ impl Manager {
         }
     }
 
+    /// Set Kiro row `idx`'s model list. Test-only: the list is read by the usage probe, which a
+    /// proxy test does not run.
+    #[cfg(test)]
+    pub(crate) fn set_kiro_models_for_test(
+        &self,
+        idx: usize,
+        models: Vec<crate::records::kiro_probe::KiroModel>,
+    ) {
+        if let Some(account) = self
+            .accounts
+            .write()
+            .expect("accounts lock poisoned")
+            .get_mut(idx)
+        {
+            account.kiro_models = models;
+        }
+    }
+
     pub fn proxy_api_key(&self) -> Option<&str> {
         self.proxy_api_key.as_deref()
     }
