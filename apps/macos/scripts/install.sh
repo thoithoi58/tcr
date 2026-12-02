@@ -59,7 +59,7 @@ SRC="$MACOS_DIR/build/${APP_NAME}.app"
 # TCRBAR_DEV_BUILD=1 installs BESIDE the shipping app instead of over it.
 #
 # `build-tcrbar.sh` already honours this variable, but only for the bundle id
-# (`io.github.dhkts1.tcrbar.dev`), which is what keeps a dev build from being
+# (`io.github.thoithoi58.tcrbar.dev`), which is what keeps a dev build from being
 # the second process in the ControlCenter status-item race. The install path was
 # still hardcoded, so a dev build was given its own identity and then written
 # straight over /Applications/TcrBar.app anyway — the one thing the flag exists

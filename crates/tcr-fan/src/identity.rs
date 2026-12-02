@@ -2,7 +2,7 @@
 //! identifiers, and the code-signing requirement each end sets on its XPC
 //! connection before the connection is activated.
 //!
-//! The helper accepts only the proxy (`tcr`, signed `io.github.dhkts1.tcr`);
+//! The helper accepts only the proxy (`tcr`, signed `io.github.thoithoi58.tcr`);
 //! the proxy accepts only the helper (signed with the helper's label). Both
 //! requirements carry the same Developer ID team clause as the socket
 //! handoff's peer check in the main crate (`handoff::PEER_REQUIREMENT`), and a
@@ -68,8 +68,8 @@ impl FanIdentity {
     /// file stem and the helper's signing identifier.
     pub const fn helper_label(self) -> &'static str {
         match self {
-            Self::Release => "io.github.dhkts1.tcrbar.fanhelper",
-            Self::Dev => "io.github.dhkts1.tcrbar.fanhelper.dev",
+            Self::Release => "io.github.thoithoi58.tcrbar.fanhelper",
+            Self::Dev => "io.github.thoithoi58.tcrbar.fanhelper.dev",
         }
     }
 
@@ -77,8 +77,8 @@ impl FanIdentity {
     /// `release-tcrbar.sh` set it.
     pub const fn client_identifier(self) -> &'static str {
         match self {
-            Self::Release => "io.github.dhkts1.tcr",
-            Self::Dev => "io.github.dhkts1.tcr.dev",
+            Self::Release => "io.github.thoithoi58.tcr",
+            Self::Dev => "io.github.thoithoi58.tcr.dev",
         }
     }
 
@@ -87,11 +87,11 @@ impl FanIdentity {
     pub const fn client_requirement(self) -> &'static str {
         match self {
             Self::Release => concat!(
-                "anchor apple generic and identifier \"io.github.dhkts1.tcr\"",
+                "anchor apple generic and identifier \"io.github.thoithoi58.tcr\"",
                 team_clause!()
             ),
             Self::Dev => concat!(
-                "anchor apple generic and identifier \"io.github.dhkts1.tcr.dev\"",
+                "anchor apple generic and identifier \"io.github.thoithoi58.tcr.dev\"",
                 team_clause!()
             ),
         }
@@ -102,11 +102,11 @@ impl FanIdentity {
     pub const fn helper_requirement(self) -> &'static str {
         match self {
             Self::Release => concat!(
-                "anchor apple generic and identifier \"io.github.dhkts1.tcrbar.fanhelper\"",
+                "anchor apple generic and identifier \"io.github.thoithoi58.tcrbar.fanhelper\"",
                 team_clause!()
             ),
             Self::Dev => concat!(
-                "anchor apple generic and identifier \"io.github.dhkts1.tcrbar.fanhelper.dev\"",
+                "anchor apple generic and identifier \"io.github.thoithoi58.tcrbar.fanhelper.dev\"",
                 team_clause!()
             ),
         }
@@ -249,7 +249,7 @@ mod tests {
         );
         assert_eq!(FanIdentity::of_label(release.helper_label()), Some(release));
         assert_eq!(FanIdentity::of_label(dev.helper_label()), Some(dev));
-        assert_eq!(FanIdentity::of_label("io.github.dhkts1.tcrbar"), None);
+        assert_eq!(FanIdentity::of_label("io.github.thoithoi58.tcrbar"), None);
     }
 
     /// The four strings parse, so no end can be left with a requirement the

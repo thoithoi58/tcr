@@ -9,7 +9,7 @@ import Foundation
 /// also never reads the tcr config file.
 public enum TcrTool {
     /// User-facing override, e.g.
-    /// `defaults write io.github.dhkts1.tcrbar TcrExecutablePath <path>`.
+    /// `defaults write io.github.thoithoi58.tcrbar TcrExecutablePath <path>`.
     public static let overrideDefaultsKey = "TcrExecutablePath"
     /// The codex executable a person picked with `Choose codex…` when tcr could not
     /// find one. It is passed to `tcr login --codex` as `TCR_CODEX_BIN`, because a
@@ -26,7 +26,7 @@ public enum TcrTool {
     /// found (searched N locations)", which names the problem and no way out
     /// of it, while the banner three hundred lines away already knew the fix.
     public static let overrideRemedy =
-        "Set it with `defaults write io.github.dhkts1.tcrbar \(overrideDefaultsKey) <path>`."
+        "Set it with `defaults write io.github.thoithoi58.tcrbar \(overrideDefaultsKey) <path>`."
 
     /// Why no binary could be found — carries the searched paths so the UI can be
     /// specific instead of silently empty.

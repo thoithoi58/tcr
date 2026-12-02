@@ -8,7 +8,7 @@
 set -euo pipefail
 
 APP_NAME="TcrBar"
-BUNDLE_ID="io.github.dhkts1.tcrbar"
+BUNDLE_ID="io.github.thoithoi58.tcrbar"
 # The id TcrBar shipped under until 2026-08-09, when ControlCenter's runtime
 # blocked list — keyed on bundle id — swallowed it and forced a new identity.
 # An uninstall that leaves the old prefs domain and the old LaunchServices

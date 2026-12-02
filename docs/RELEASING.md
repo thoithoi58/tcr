@@ -265,7 +265,7 @@ One repository **variable** (not a secret) remains set, and should:
 
 | variable | value |
 |---|---|
-| `TCRBAR_SPARKLE_PUBLIC_KEY` | `1WZWEwzSEijRarey7qE0a+n4AO/+7e4Fj/nW8Y8ZKMM=` — the public key `generate_keys` prints. It goes into `Info.plist` so an installed app can verify what it downloads. Publishing it is the point. |
+| `TCRBAR_SPARKLE_PUBLIC_KEY` | `Gnj+4a0Ih6omDaGaI+FRPT5SJ60w50fP6ZseiodOUSU=` — the public key `generate_keys` prints. It goes into `Info.plist` so an installed app can verify what it downloads. Publishing it is the point. |
 
 ### The workflow still exists, and a tag run is not broken
 

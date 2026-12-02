@@ -2622,7 +2622,7 @@ machine, so a screenshot of it shows no path of yours.
 ## `tcr ui`
 
 Takes no flags. Opens TcrBar, the macOS menu-bar app, by asking LaunchServices for the
-bundle id `io.github.dhkts1.tcrbar`.
+bundle id `io.github.thoithoi58.tcrbar`.
 
 It exists for discoverability, since `open -a TcrBar` already worked. Without the
 subcommand, nothing in `tcr --help` reveals that a UI exists at all, so the app was only
@@ -2772,10 +2772,10 @@ A diagnostic for the root fan helper. It sends the helper its version op straigh
 but a protocol-1 reply. It writes no fan.
 
 Which helper it dials comes from this binary's own signature: the `tcr` bundled in TcrBar.app
-(signed `io.github.dhkts1.tcr`, or `.dev` in any build but a shipping Developer ID one, the same
+(signed `io.github.thoithoi58.tcr`, or `.dev` in any build but a shipping Developer ID one, the same
 rule that names the helper) dials the matching helper, and any
 other `tcr` refuses to dial and says so. `--label` names the helper to dial instead
-(`io.github.dhkts1.tcrbar.fanhelper` or its `.dev` twin), so an unsigned build can be pointed
+(`io.github.thoithoi58.tcrbar.fanhelper` or its `.dev` twin), so an unsigned build can be pointed
 at a real helper to watch the helper refuse it: the helper's own signing requirement still
 decides.
 

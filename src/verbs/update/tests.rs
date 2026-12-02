@@ -275,7 +275,7 @@ fn run_update_app_bundle_notifies_without_spawning() {
 #[test]
 fn the_handoff_contract_matches_the_app() {
     assert_eq!(TCRBAR_UPDATE_URL, "tcrbar://check-for-updates");
-    assert_eq!(TCRBAR_BUNDLE_ID, "io.github.dhkts1.tcrbar");
+    assert_eq!(TCRBAR_BUNDLE_ID, "io.github.thoithoi58.tcrbar");
     // `-g` first: the request must not steal focus from the terminal.
     assert_eq!(open_handoff_argv(), ["-g", "tcrbar://check-for-updates"]);
 }
@@ -398,9 +398,12 @@ fn decide_app_bundle_handoff_only_hands_off_to_tcrbar() {
         // block forced a new identity. A stale copy still installed under it
         // is somebody else's bundle now, and must not receive the handoff.
         "com.github.dhkts1.tcrbar",
+        // Upstream's id, which this fork's copy replaced: an upstream TcrBar still installed
+        // is a different app now, and must not receive the handoff.
+        "io.github.dhkts1.tcrbar",
         // A suffix extension of the *live* id is the near miss that matters
         // now that the id changed; the `com.` one below guards the old one.
-        "io.github.dhkts1.tcrbar.helper",
+        "io.github.thoithoi58.tcrbar.helper",
         "com.github.dhkts1.tcrbar.helper",
         "com.github.dhkts1.TcrBar",
         "com.example.tcrbar",
@@ -660,11 +663,11 @@ fn the_crate_version_is_comparable() {
 fn asset_and_api_urls_are_built_from_one_repo_constant() {
     assert_eq!(
         latest_release_api_url(),
-        "https://api.github.com/repos/dhkts1/tcr/releases/latest"
+        "https://api.github.com/repos/thoithoi58/tcr/releases/latest"
     );
     assert_eq!(
         installer_url_for_tag("v0.1.0").unwrap(),
-        "https://github.com/dhkts1/tcr/releases/download/v0.1.0/tcr-installer.sh"
+        "https://github.com/thoithoi58/tcr/releases/download/v0.1.0/tcr-installer.sh"
     );
     // Tag-pinned, NOT /releases/latest/download/…: a release cut between the
     // API query and the download would otherwise install a version we never
@@ -683,12 +686,12 @@ fn asset_and_api_urls_are_built_from_one_repo_constant() {
 fn dmg_url_drops_the_v_from_the_filename_not_the_path() {
     assert_eq!(
         dmg_url_for_tag("v0.2.32").unwrap(),
-        "https://github.com/dhkts1/tcr/releases/download/v0.2.32/TcrBar-0.2.32.dmg"
+        "https://github.com/thoithoi58/tcr/releases/download/v0.2.32/TcrBar-0.2.32.dmg"
     );
     // A tag with no leading `v` names a file equal to itself.
     assert_eq!(
         dmg_url_for_tag("0.2.32").unwrap(),
-        "https://github.com/dhkts1/tcr/releases/download/0.2.32/TcrBar-0.2.32.dmg"
+        "https://github.com/thoithoi58/tcr/releases/download/0.2.32/TcrBar-0.2.32.dmg"
     );
 }
 
@@ -739,7 +742,7 @@ fn a_tag_cannot_escape_the_pinned_repo() {
         assert!(
             installer_url_for_tag(tag)
                 .unwrap()
-                .starts_with("https://github.com/dhkts1/tcr/releases/download/")
+                .starts_with("https://github.com/thoithoi58/tcr/releases/download/")
         );
     }
 

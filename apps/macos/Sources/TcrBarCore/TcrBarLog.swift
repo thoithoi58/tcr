@@ -1,7 +1,7 @@
 import os
 
 /// Where every TcrBar log line goes: one `os.Logger` per area, all under the
-/// app's bundle id, so `log show --predicate 'subsystem == "io.github.dhkts1.tcrbar"'`
+/// app's bundle id, so `log show --predicate 'subsystem == "io.github.thoithoi58.tcrbar"'`
 /// finds all of them and `category == "…"` narrows to one area.
 ///
 /// Not `NSLog`, which the app used until 1.2.22: `NSLog` hands its arguments to
@@ -20,7 +20,7 @@ import os
 /// string, so a `%` in a value is printed as a `%`.
 public enum TcrBarLog {
     /// The app's bundle id, which is also the subsystem.
-    public static let subsystem = "io.github.dhkts1.tcrbar"
+    public static let subsystem = "io.github.thoithoi58.tcrbar"
 
     /// Launch, the `PATH` repair, and the uncaught-exception report.
     public static let app = Logger(subsystem: subsystem, category: "app")

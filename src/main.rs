@@ -1325,7 +1325,7 @@ fn run_ui() -> anyhow::Result<()> {
     use anyhow::Context;
 
     let status = std::process::Command::new("open")
-        .args(["-b", "io.github.dhkts1.tcrbar"])
+        .args(["-b", "io.github.thoithoi58.tcrbar"])
         .status()
         .context("failed to run `open`")?;
 
@@ -1338,14 +1338,14 @@ fn run_ui() -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() {
         anyhow::bail!(
             "TcrBar is not installed. Run `tcr ui` in a terminal to install it, or \
-             download the dmg from https://github.com/dhkts1/tcr/releases/latest"
+             download the dmg from https://github.com/thoithoi58/tcr/releases/latest"
         );
     }
 
     if tcrbar_is_running()? {
         anyhow::bail!(
             "a process named TcrBar is already running but is not registered with \
-             LaunchServices under io.github.dhkts1.tcrbar — quit it before `tcr ui` \
+             LaunchServices under io.github.thoithoi58.tcrbar — quit it before `tcr ui` \
              installs a fresh copy, then run `tcr ui` again. Installing over a running \
              copy is refused: its own bundled `tcr` may be an executing image inside \
              the very bundle being replaced."
@@ -1396,7 +1396,7 @@ fn run_ui() -> anyhow::Result<()> {
     }
 
     let status = std::process::Command::new("open")
-        .args(["-b", "io.github.dhkts1.tcrbar"])
+        .args(["-b", "io.github.thoithoi58.tcrbar"])
         .status()
         .context("failed to run `open`")?;
     if !status.success() {

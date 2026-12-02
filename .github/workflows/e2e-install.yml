@@ -62,7 +62,7 @@ jobs:
         run: |
           test -d /Applications/TcrBar.app || { echo "FAIL: /Applications/TcrBar.app missing"; exit 1; }
           codesign --verify --deep --strict /Applications/TcrBar.app
-          open -b io.github.dhkts1.tcrbar
+          open -b io.github.thoithoi58.tcrbar
           for i in $(seq 1 30); do pgrep -x TcrBar >/dev/null && break; sleep 1; done
           pgrep -x TcrBar >/dev/null || { echo "FAIL: TcrBar did not start"; exit 1; }
           echo "PASS: TcrBar installed, signature valid, process running"

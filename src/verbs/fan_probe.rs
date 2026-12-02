@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn label_override_takes_only_helper_labels() {
         assert_eq!(
-            target(Some("io.github.dhkts1.tcrbar.fanhelper.dev")).unwrap(),
+            target(Some("io.github.thoithoi58.tcrbar.fanhelper.dev")).unwrap(),
             Target {
                 identity: FanIdentity::Dev,
                 overridden: true

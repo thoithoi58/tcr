@@ -25,7 +25,7 @@
 #      status says the upload went through, not what the release serves.
 #
 # Environment:
-#   RELEASE_REPO               owner/name (default dhkts1/tcr); --repo wins
+#   RELEASE_REPO               owner/name (default thoithoi58/tcr); --repo wins
 #   COMPAT_INSTALLER_WAIT      seconds to wait for tcr-installer.sh (default 600)
 set -euo pipefail
 
@@ -38,7 +38,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 compat_name="teamclaude-rs-installer.sh"
 installer_name="tcr-installer.sh"
 
-tag="" repo="${RELEASE_REPO:-dhkts1/tcr}"
+tag="" repo="${RELEASE_REPO:-thoithoi58/tcr}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:-}"; shift 2 ;;
