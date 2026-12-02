@@ -373,7 +373,7 @@ login. The proxy it runs uses the same config and cache files as the CLI.
 ## Verifying a download
 
 Get `tcr` from this repository only: its
-[release page](https://github.com/dhkts1/tcr/releases) or `install.sh` from `main`,
+[release page](https://github.com/thoithoi58/tcr/releases) or `install.sh` from `main`,
 which downloads from that page. A copy repackaged anywhere else has not been checked by
 anyone here, and it is a program you are about to hand your account tokens to.
 

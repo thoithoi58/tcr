@@ -11,14 +11,14 @@ request it picks an account by looking at what every account has left in every q
 keeps a conversation on the account whose prompt cache is already warm, and it shows you what the
 Claude traffic would have cost.
 
-[![Latest release](https://img.shields.io/github/v/release/dhkts1/tcr)](https://github.com/dhkts1/tcr/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/thoithoi58/tcr)](https://github.com/thoithoi58/tcr/releases/latest)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/License-PolyForm%20Noncommercial-yellow.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
 ![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg)
 
 [Website](https://dhkts1.github.io/) · [Install](#install) · [Usage](#usage) · [Compared with other tools](#compared-with-other-tools) · [FAQ](#faq) · [Configuration](docs/configuration.md) · [CLI](docs/cli.md) · [Security](#security)
 
-[![Download TcrBar for macOS](https://img.shields.io/badge/Download-TcrBar%20for%20macOS-blue?style=for-the-badge)](https://github.com/dhkts1/tcr/releases/latest)
+[![Download TcrBar for macOS](https://img.shields.io/badge/Download-TcrBar%20for%20macOS-blue?style=for-the-badge)](https://github.com/thoithoi58/tcr/releases/latest)
 [![Install the CLI](https://img.shields.io/badge/Install-the%20CLI-lightgrey?style=for-the-badge)](#install)
 
 <sub>TcrBar is a `.dmg` on the release page</sub>
@@ -46,18 +46,18 @@ Claude traffic would have cost.
 ## Install
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/dhkts1/tcr/main/install.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/thoithoi58/tcr/main/install.sh | sh
 ```
 
 This installs the `tcr` CLI. On macOS it also installs TcrBar, the menu-bar app, from the `.dmg` on
-the [release page](https://github.com/dhkts1/tcr/releases/latest); set `TCR_SKIP_UI=1` to skip
+the [release page](https://github.com/thoithoi58/tcr/releases/latest); set `TCR_SKIP_UI=1` to skip
 that. The installer then opens TcrBar, so look for its icon at the top right of the screen; set
 `TCR_NO_LAUNCH=1` to stop that (it is skipped anyway under CI and SSH).
 
 To install only the `tcr` CLI, on any platform, use the release's own installer:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/dhkts1/tcr/releases/latest/download/tcr-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/thoithoi58/tcr/releases/latest/download/tcr-installer.sh | sh
 ```
 
 Or build from source with Rust 1.100 or newer (`rust-toolchain.toml` pins the exact version, and
@@ -92,7 +92,7 @@ Details: [`tcr setup`](docs/cli.md#tcr-setup).
 
 ### Verify a download
 
-Get `tcr` only from this repository's [release page](https://github.com/dhkts1/tcr/releases)
+Get `tcr` only from this repository's [release page](https://github.com/thoithoi58/tcr/releases)
 or `install.sh` above, because it will hold your account tokens. Each CLI archive has a `.sha256`
 file beside it:
 
@@ -292,7 +292,7 @@ figures, and the footer holds a keep-awake switch, Check for updates and Quit. T
 the proxy for you, keep the Mac awake while it does, and update itself through
 [Sparkle](https://sparkle-project.org).
 
-Install it from the [latest release](https://github.com/dhkts1/tcr/releases/latest), or run
+Install it from the [latest release](https://github.com/thoithoi58/tcr/releases/latest), or run
 `tcr ui`. To build it from this repo, run `apps/macos/scripts/install.sh`. How releases are made is in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 The panel never shows a blank list. It tells four cases apart, because each needs a different

@@ -7,7 +7,7 @@ name: Pages
 # og.png and mark.svg so link previews already shared still render.
 #
 # WHY A WORKFLOW AND NOT THE gh-pages BRANCH. The gh-pages branch is the TcrBar update
-# feed: SUFeedURL reads raw.githubusercontent.com/dhkts1/tcr/gh-pages/appcast.xml
+# feed: SUFeedURL reads raw.githubusercontent.com/thoithoi58/tcr/gh-pages/appcast.xml
 # (apps/macos/scripts/build-tcrbar.sh), and apps/macos/scripts/publish-appcast-feed.sh
 # rewrites that branch as a ONE-FILE tree on every release. A site committed there would
 # be deleted by the next release. Deploying from an artifact keeps the two apart: this

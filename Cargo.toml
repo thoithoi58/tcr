@@ -165,8 +165,8 @@ license = "PolyForm-Noncommercial-1.0.0"
 # require a license permitting redistribution and commercial use.
 publish = false
 description = "tcr (Team Capacity Router): a local proxy that runs Claude Code across multiple Claude accounts"
-repository = "https://github.com/dhkts1/tcr"
-homepage = "https://github.com/dhkts1/tcr"
+repository = "https://github.com/thoithoi58/tcr"
+homepage = "https://github.com/thoithoi58/tcr"
 # Integration tests are declared below rather than one crate per `tests/*.rs`: every test crate
 # links the whole `tcr` library, so 53 of them meant 53 links per `cargo test`.
 autotests = false
