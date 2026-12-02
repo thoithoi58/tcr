@@ -108,8 +108,8 @@ final class StatusPollerCombineTests: XCTestCase {
 
     // MARK: - The count a loaded read draws
 
-    /// A fleet holding both providers counts each pool, Claude first.
-    func testAMixedFleetCountsLabelHasTwoParts() throws {
+    /// A fleet holding both providers sums its pools into one count.
+    func testAMixedFleetCountsLabelSumsThePools() throws {
         let rows = try [
             "alice@example.com", "bob@example.com/codex", "carol@example.com", "dana@example.com",
             "erin@example.com/codex", "gil@example.com", "hal@example.com", "ivy@example.com",
@@ -117,7 +117,7 @@ final class StatusPollerCombineTests: XCTestCase {
         ].map { try canonicalRow($0) }
         let fleet = try decodeFleet(rows)
         XCTAssertEqual(fleet.accounts.count, 10)
-        XCTAssertEqual(PollState.loaded(fleet).countsLabel, "1/1 · 3/9")
+        XCTAssertEqual(PollState.loaded(fleet).countsLabel, "4/10")
     }
 
     /// A fleet with no Codex account keeps today's one count.

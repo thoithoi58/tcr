@@ -302,7 +302,7 @@ struct MenuBarSettingsPane: View {
     }
 
     /// A fleet holding accounts of more than one provider: the count beside the cup
-    /// has one part per pool, and the cup can be told which pool to follow.
+    /// totals every pool, and the cup can be told which pool to follow.
     /// Every other fleet keeps this section exactly as it was.
     private var holdsMultipleProviders: Bool {
         poller.state.loadedFleet?.holdsMultipleProviders == true

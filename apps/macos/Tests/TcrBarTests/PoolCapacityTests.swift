@@ -600,7 +600,7 @@ final class PoolCapacityTests: XCTestCase {
         XCTAssertEqual(state.capacityFraction(cupPool: .codex), 0.0)
         XCTAssertEqual(state.capacityFraction(cupPool: .claude), 0.75)
         // The count reads no pin at all: it is the same under every one.
-        XCTAssertEqual(state.countsLabel, "3/4 · 0/2")
+        XCTAssertEqual(state.countsLabel, "3/6")
     }
 
     /// The tooltip gives each pool its own line, says which one the cup shows, and puts what

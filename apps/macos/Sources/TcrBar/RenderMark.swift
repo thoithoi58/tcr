@@ -561,7 +561,7 @@ enum RenderMark {
         ]
     }
 
-    /// Claude 3 of 4, Codex 2 of 2: `3/4 · 2/2`.
+    /// Claude 3 of 4, Codex 2 of 2: `5/6`.
     private static var poolsReadyFleet: Fleet {
         fleet(
             claudeThreeOfFourRows + [
@@ -569,7 +569,7 @@ enum RenderMark {
             ])
     }
 
-    /// Claude 3 of 4, Codex 0 of 2, both spent on the week: `3/4 · 0/2`.
+    /// Claude 3 of 4, Codex 0 of 2, both spent on the week: `3/6`.
     private static var codexOutFleet: Fleet {
         fleet(
             claudeThreeOfFourRows + [
@@ -577,8 +577,8 @@ enum RenderMark {
             ])
     }
 
-    /// Claude 3 of 4, Codex 0 of 2 with one near its limit: `3/4 · 0/2`, the
-    /// second half amber.
+    /// Claude 3 of 4, Codex 0 of 2 with one near its limit: `3/6`, not amber
+    /// while Claude has some ready.
     private static var codexNearFleet: Fleet {
         fleet(
             claudeThreeOfFourRows + [

@@ -514,9 +514,8 @@ final class MenuBarShell {
     /// second, numeric rendering of the identical fact for an operator who
     /// wants it spelled out. A fleet with one provider has one part, amber
     /// exactly when the cup is, so the two can never disagree about which
-    /// state they describe. A fleet holding both providers has one part per
-    /// pool (`3/4 · 0/2`, Claude first), each amber when its own pool is near
-    /// (`nearHalves`, in order), so the amber says which pool is short.
+    /// state they describe. A fleet holding several providers sums them into
+    /// one part (`3/6`), amber when nothing is ready and something is near.
     /// The separator dots are drawn `Tok.mute` so they read as
     /// punctuation rather than a second urgency signal, and the running count
     /// itself is `labelColor` — amber marks capacity, not tool activity.

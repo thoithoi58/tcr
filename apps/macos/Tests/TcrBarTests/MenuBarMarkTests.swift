@@ -273,9 +273,9 @@ final class MenuBarMarkTests: XCTestCase {
             "tcr fleet capacity: Codex 2 of 4 ready")
     }
 
-    /// Each part of the count is amber only when its own pool is near: nothing ready and
-    /// something close. The cup, following the emptier pool, is amber in both fleets.
-    func testOnlyTheNearHalfIsAmber() throws {
+    /// The summed count is not amber while any pool has something ready, even with a
+    /// near pool. The cup, following the emptier pool, is amber in both fleets.
+    func testTheSummedCountIsNotAmberWhileSomethingIsReady() throws {
         let codexNear = PollState.loaded(
             try decodeFleet(
                 try claudeThreeOfFour() + [
@@ -283,11 +283,8 @@ final class MenuBarMarkTests: XCTestCase {
                 ]))
         XCTAssertEqual(
             codexNear.countsParts,
-            [
-                PollState.CountsPart(text: "3/4", isNear: false),
-                PollState.CountsPart(text: "0/2", isNear: true),
-            ])
-        XCTAssertEqual(codexNear.countsNearHalves, [false, true])
+            [PollState.CountsPart(text: "3/6", isNear: false)])
+        XCTAssertEqual(codexNear.countsNearHalves, [false])
         XCTAssertEqual(codexNear.capacityTintKind(awake: false, cupPool: .emptier), .near)
 
         let claudeNear = PollState.loaded(
@@ -299,11 +296,8 @@ final class MenuBarMarkTests: XCTestCase {
             ]))
         XCTAssertEqual(
             claudeNear.countsParts,
-            [
-                PollState.CountsPart(text: "0/1", isNear: true),
-                PollState.CountsPart(text: "2/2", isNear: false),
-            ])
-        XCTAssertEqual(claudeNear.countsNearHalves, [true, false])
+            [PollState.CountsPart(text: "2/3", isNear: false)])
+        XCTAssertEqual(claudeNear.countsNearHalves, [false])
         XCTAssertEqual(claudeNear.capacityTintKind(awake: false, cupPool: .emptier), .near)
     }
 
