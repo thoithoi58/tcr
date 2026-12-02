@@ -4832,12 +4832,6 @@ async fn handle_request(
                 ladder.bench(idx);
                 continue;
             };
-            tracing::info!(
-                account_index = idx,
-                model = request_model.as_deref().unwrap_or("?"),
-                served_model = %model.id,
-                "serving a Claude request from a Kiro account"
-            );
             Some((model, arn))
         } else {
             None
@@ -6144,6 +6138,7 @@ async fn handle_request(
                 wire_session_id: wire_session_id.clone(),
                 request_model: request_model.clone(),
                 extended_ttl,
+                served_model: bridge_model.as_ref().map(|(m, _)| m.id.clone()),
             };
             // The request's clock moves into the passthrough body (`StreamTiming`),
             // which finishes it when the body ends and sends the fields here, to
@@ -6487,6 +6482,7 @@ async fn handle_request(
                     wire_session_id: wire_session_id.clone(),
                     request_model: request_model.clone(),
                     extended_ttl,
+                    served_model: bridge_model.as_ref().map(|(m, _)| m.id.clone()),
                 }
                 .finish(&manager, status, &parsed, response_model, Some(&t));
             }

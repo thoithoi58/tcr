@@ -452,3 +452,43 @@ async fn streamed_bridged_turn_books_context_usage_input() {
     }
     assert_eq!(last_hour().input_tokens, 3000, "polls: {polls}");
 }
+
+/// A bridged turn's `request usage` line names the Kiro model that answered beside the requested
+/// one, so one line shows which turns Kiro served; nothing else is logged at INFO for it.
+#[tokio::test]
+async fn bridged_usage_line_names_served_model() {
+    let (sink, _guard) = debug_sink();
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    for stream in [true, false] {
+        let response = post(Arc::clone(&manager), "/v1/messages", &claude_body(stream)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        body_text(response).await;
+    }
+    let mut log = wait_for_line(&sink, "request usage").await;
+    for _ in 0..300 {
+        if lines_with(&log, "request usage").len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        log = sink.contents();
+    }
+    let usage = lines_with(&log, "request usage");
+    assert_eq!(usage.len(), 2, "{log}");
+    for line in usage {
+        assert_eq!(
+            field(line, "served_model"),
+            Some("\"claude-opus-4.5\""),
+            "{line}"
+        );
+        assert_eq!(
+            field(line, "model"),
+            Some("\"claude-opus-4-5-20251101\""),
+            "{line}"
+        );
+    }
+    let info: Vec<_> = log.lines().filter(|l| l.contains(" INFO ")).collect();
+    assert_eq!(info.len(), 2, "one INFO line per turn: {info:#?}");
+}

@@ -109,6 +109,8 @@ pub(super) struct ServedTurn {
     pub(super) request_model: Option<String>,
     /// Whether the request's one parse found a 1-hour cache breakpoint.
     pub(super) extended_ttl: bool,
+    /// The Kiro model that answered a bridged turn; `None` for every other turn.
+    pub(super) served_model: Option<String>,
 }
 
 impl ServedTurn {
@@ -147,6 +149,7 @@ impl ServedTurn {
             status = status.as_u16(),
             session = ?self.session_key,
             model = record.model.as_deref().unwrap_or("?"),
+            served_model = self.served_model.as_deref(),
             cache_read_tokens = parsed.cache_read,
             cache_creation_tokens = parsed.cache_creation,
             cache_creation_1h_tokens = record.cache_1h,
