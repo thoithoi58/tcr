@@ -128,14 +128,29 @@ fn turns(messages: &[Value], system: &str) -> Vec<Turn> {
     out
 }
 
+/// A client tool. Any other `type` is a server tool (web search, the advisor and kin), which runs
+/// on Anthropic's side and which Kiro cannot honour.
+fn is_custom(tool: &Value) -> bool {
+    tool["type"].is_null() || tool["type"] == "custom"
+}
+
+/// Whether the body asks for a server tool, so Kiro must not be picked to serve it.
+pub(crate) fn has_server_tool(body: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Tools {
+        #[serde(default)]
+        tools: Vec<Value>,
+    }
+    serde_json::from_slice::<Tools>(body).is_ok_and(|b| !b.tools.iter().all(is_custom))
+}
+
 fn tool_specs(tools: &Value) -> Vec<Value> {
     let Some(tools) = tools.as_array() else {
         return Vec::new();
     };
     tools
         .iter()
-        // Server tools (web search and kin) run on Anthropic's side; Kiro cannot honour them.
-        .filter(|t| t["type"].is_null() || t["type"] == "custom")
+        .filter(|t| is_custom(t))
         .map(|t| {
             json!({ "toolSpecification": {
                 "name": t["name"],

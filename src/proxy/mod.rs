@@ -4055,7 +4055,9 @@ async fn handle_request(
     // per-model (Fable-aware) account selection below.
     let request_model = request.model().map(str::to_string);
     // What the picker is asked. A Kiro row may bridge only a Claude `/v1/messages` turn, and only
-    // with `kiroServesClaude` on: `count_tokens` and every other path stay on Anthropic rows.
+    // with `kiroServesClaude` on: `count_tokens` and every other path stay on Anthropic rows. A
+    // turn asking for a server tool (web search, the advisor) stays too: Kiro would answer it
+    // without running the tool, and nothing would say so.
     let provider_ask = crate::base::provider::ProviderAsk {
         provider: request_provider,
         claude_on_kiro: request_model
@@ -4064,6 +4066,7 @@ async fn handle_request(
                 provider == Provider::Anthropic
                     && path == "/v1/messages"
                     && manager.kiro_serves_claude()
+                    && !kiro_bridge::request::has_server_tool(&body_bytes)
             })
             .map(|model| crate::base::provider::ClaudeOnKiro {
                 model,

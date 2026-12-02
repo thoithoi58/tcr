@@ -329,6 +329,24 @@ async fn oversize_request_skips_kiro() {
     assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
 }
 
+/// A server tool (here web search) runs on Anthropic's side; Kiro would answer without it.
+#[tokio::test]
+async fn server_tool_request_never_bridged() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    let mut body: Value = serde_json::from_str(&claude_body(false)).unwrap();
+    body["tools"] = serde_json::json!([
+        {"name": "Read", "input_schema": {"type": "object"}},
+        {"type": "web_search_20250305", "name": "web_search", "max_uses": 8},
+    ]);
+    let response = post(manager, "/v1/messages", &body.to_string()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn count_tokens_never_bridged() {
     let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
