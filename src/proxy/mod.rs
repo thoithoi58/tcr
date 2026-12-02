@@ -5375,6 +5375,34 @@ async fn handle_request(
                     manager.mark_kiro_out_of_credits(idx);
                     break 'attempt Step::Rotate;
                 }
+                // A bridged 400 is most likely a shape tcr's conversion got wrong, which
+                // Anthropic could serve: the turn moves on, and the session is unpinned so its
+                // next turn does not come back here. With nowhere else to go, the client gets
+                // the 400 in Anthropic's shape (`Tally::verdict`).
+                Provider::Kiro if bridged && status == StatusCode::BAD_REQUEST => {
+                    let body = if let Ok(Ok(body)) = tokio::time::timeout(
+                        Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                        read_capped_body(resp.bytes_stream(), RATE_LIMIT_BODY_CAP),
+                    )
+                    .await
+                    {
+                        log_upstream_error_body(idx, account_name.as_deref(), status, &body);
+                        body
+                    } else {
+                        tracing::warn!(
+                            account_index = idx,
+                            "bridged Kiro 400 body could not be read within the cap"
+                        );
+                        Bytes::new()
+                    };
+                    if let Some(key) = session_key
+                        && manager.affinity_pin(key) == Some(idx)
+                    {
+                        manager.unpin(key);
+                    }
+                    ladder.bridged_400(kiro_bridge::reply::anthropic_error_body(status, &body));
+                    break 'attempt Step::Rotate;
+                }
                 Provider::Kiro if status == StatusCode::BAD_REQUEST && kiro_moved => {
                     let body = tokio::time::timeout(
                         Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),

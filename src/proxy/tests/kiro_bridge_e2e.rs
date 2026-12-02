@@ -124,6 +124,13 @@ fn claude_body(stream: bool) -> String {
     .to_string()
 }
 
+/// [`claude_body`] carrying a session id, so affinity pins the conversation.
+fn session_body(stream: bool) -> String {
+    let mut body: Value = serde_json::from_str(&claude_body(stream)).unwrap();
+    body["metadata"] = serde_json::json!({"user_id": "sess-kiro-400"});
+    body.to_string()
+}
+
 async fn post(manager: Arc<Manager>, path: &str, body: &str) -> Response {
     drive_full(
         manager,
@@ -258,9 +265,11 @@ async fn kiro_capacity_429_is_forwarded_in_anthropic_shape() {
     assert_eq!(body["error"]["message"], "busy");
 }
 
+/// With no other account to rotate to, a bridged 400 still reaches the client in Anthropic's
+/// shape, and the session is no longer pinned to the row that refused it.
 #[tokio::test]
 async fn kiro_400_is_forwarded_as_anthropic_error() {
-    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
     let stub = KiroStub::default();
     stub.script.lock().unwrap().push_back((
         400,
@@ -268,11 +277,44 @@ async fn kiro_400_is_forwarded_as_anthropic_error() {
     ));
     let kiro = stub.serve();
     let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
-    let response = post(manager, "/v1/messages", &claude_body(true)).await;
+    let response = drive_conversation_full(Arc::clone(&manager), &session_body(true)).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
     assert_eq!(body["error"]["type"], "invalid_request_error");
     assert_eq!(body["error"]["message"], "bad input");
+    assert_eq!(stub.seen().len(), 1);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 0);
+    assert!(
+        manager.affinity_pin_snapshot().is_empty(),
+        "the refusing row keeps no pin"
+    );
+}
+
+/// A bridged 400 is most likely a shape tcr's conversion got wrong, so the turn moves to
+/// Anthropic, and the session's next turn does not go back to the Kiro row.
+#[tokio::test]
+async fn kiro_400_rotates_to_anthropic_and_unpins() {
+    let (anthropic, anthropic_hits) =
+        spawn_counted_upstream(vec![Some(raw_200()), Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script.lock().unwrap().push_back((
+        400,
+        r#"{"message":"bad input","__type":"ValidationException"}"#,
+    ));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    let first = drive_conversation_full(Arc::clone(&manager), &session_body(false)).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 1, "Kiro was tried first");
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+    let second = drive_conversation_full(Arc::clone(&manager), &session_body(false)).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(
+        stub.seen().len(),
+        1,
+        "the next turn does not go back to Kiro"
+    );
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
