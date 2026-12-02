@@ -70,8 +70,8 @@ public enum PollState: Equatable {
     /// ``Fleet/countsSentence`` gives for returning `nil` in the identical
     /// case.
     ///
-    /// A fleet holding Codex accounts counts each pool apart, Claude first:
-    /// `"3/4 · 0/2"`. ``countsParts`` has the parts.
+    /// A fleet holding other providers sums every pool: Claude 3/4 and Codex
+    /// 0/2 read `"3/6"`. ``countsParts`` has the one part.
     public var countsLabel: String? {
         countsParts?.map(\.text).joined(separator: " · ")
     }
@@ -91,13 +91,12 @@ public enum PollState: Equatable {
 
     /// The parts of ``countsLabel``, or `nil` when it draws nothing.
     ///
-    /// A fleet with no Codex account has today's one part, `readyCount` over
+    /// Always one part. A Claude-only fleet reads `readyCount` over
     /// `enabledCount`, amber exactly when ``countIsNearCapacity`` says. A fleet
-    /// holding Codex accounts has one part per pool that has an enabled
-    /// account, Claude first, each amber when its own pool is near, so the
-    /// amber says which pool is short. A pool with no enabled account drops
-    /// out. `nil` on the cases ``countsLabel`` has always been `nil` on, and
-    /// when no pool is left.
+    /// holding other providers sums its pools' own counts, so the menu bar is
+    /// the panel's pool rows added up (`0 of 2` + `0 of 1` reads `0/3`), amber
+    /// when nothing is ready and something is near. `nil` on the cases
+    /// ``countsLabel`` has always been `nil` on, and when no pool is enabled.
     public var countsParts: [CountsPart]? {
         guard case .loaded(let fleet) = self, !fleet.enabledAccounts.isEmpty else { return nil }
         guard let pools = fleet.providerPools() else {
@@ -107,10 +106,11 @@ public enum PollState: Equatable {
                     isNear: countIsNearCapacity)
             ]
         }
-        let parts = pools.compactMap { pool in
-            pool.countsText.map { CountsPart(text: $0, isNear: pool.isNear) }
-        }
-        return parts.isEmpty ? nil : parts
+        let enabled = pools.reduce(0) { $0 + $1.enabledCount }
+        guard enabled > 0 else { return nil }
+        let ready = pools.reduce(0) { $0 + $1.readyCount }
+        let near = pools.contains { $0.nearCount > 0 }
+        return [CountsPart(text: "\(ready)/\(enabled)", isNear: ready == 0 && near)]
     }
 
     /// Which part of the count is amber, in order; empty when nothing is drawn.

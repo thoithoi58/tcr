@@ -738,10 +738,9 @@ enum V4 {
     /// exactly as it collapsed into the tab bar before the strip came between.
     static let stripPaddingSide: CGFloat = 4
     static var stripMarginBottom: CGFloat { segMarginBottom }
-    /// `.hsum .hl:first-child{font-size:13.5px}`: half a point over the
-    /// summary size at either density.
-    static var stripHeadlineSize: CGFloat { summarySize + stripHeadlineStep }
-    static let stripHeadlineStep: CGFloat = 0.5
+    /// The tab-label size, not the mockup's 13.5: at comfortable density the
+    /// summary-based 15.5 drew the pool rows almost as large as the title.
+    static var stripHeadlineSize: CGFloat { tabLabelSize }
     /// `.hl{gap:6px}`.
     static let stripHeadlineGap: CGFloat = 6
     /// `.hstrip{gap:2px;height:14px;margin:5px 0 5px}`, `.hseg{border-radius:3px}`.

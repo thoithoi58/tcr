@@ -306,7 +306,7 @@ public enum AccountsSummary {
 
 extension Fleet {
     /// Whether the fleet holds accounts of more than one provider, in any state: the fleet
-    /// whose count has one part per pool and whose Settings offer the cup's pin.
+    /// whose count totals every pool and whose Settings offer the cup's pin.
     public var holdsMultipleProviders: Bool { providers.count > 1 }
 
     /// One pool per provider the fleet holds, in ``providers`` order: Claude, Codex, Kiro.

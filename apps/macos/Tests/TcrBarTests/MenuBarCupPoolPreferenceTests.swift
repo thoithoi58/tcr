@@ -56,11 +56,11 @@ final class MenuBarCupPoolPreferenceTests: XCTestCase {
         XCTAssertEqual(
             MenuBarCupPool.settingsCaption,
             "With Claude, Codex or Kiro accounts side by side, the icon lights its rays for the "
-                + "pool with less ready. The count beside it shows each pool, Claude first.")
+                + "pool with less ready. The count beside it totals every pool.")
         XCTAssertEqual(
             MenuBarCupPool.mixedCountsCaption,
             "The icon's lit rays already show capacity; this spells it out as "
-                + "\u{201c}9/13 \u{00b7} 2/3\u{201d}, Claude first, in tabular digits.")
+                + "\u{201c}11/16\u{201d}, every pool added up, in tabular digits.")
     }
 
     /// The picker offers the emptier pool and a pin for each pool the fleet holds, so a

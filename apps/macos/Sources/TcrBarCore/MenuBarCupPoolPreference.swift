@@ -34,14 +34,14 @@ public enum MenuBarCupPool: String, CaseIterable, Sendable {
     /// The caption under that row.
     public static let settingsCaption =
         "With Claude, Codex or Kiro accounts side by side, the icon lights its rays for the "
-        + "pool with less ready. The count beside it shows each pool, Claude first."
+        + "pool with less ready. The count beside it totals every pool."
 
     /// The counts toggle's caption in a fleet holding both providers, where the count it
-    /// turns on has one part per pool. A fleet with one provider keeps the toggle's own
+    /// turns on totals every pool. A fleet with one provider keeps the toggle's own
     /// caption.
     public static let mixedCountsCaption =
         "The icon's lit rays already show capacity; this spells it out as "
-        + "\u{201c}9/13 \u{00b7} 2/3\u{201d}, Claude first, in tabular digits."
+        + "\u{201c}11/16\u{201d}, every pool added up, in tabular digits."
 }
 
 /// "Icon shows", persisted in `UserDefaults`. The same shape as
