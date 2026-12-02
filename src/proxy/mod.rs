@@ -6169,7 +6169,7 @@ async fn handle_request(
                     bound_tokens,
                     codex_tool_calls,
                     codex_stream_limit,
-                } = parse_sse_usage(byte_stream, provider, &turn.path).await;
+                } = parse_sse_usage(byte_stream, provider, &turn.path, bridged).await;
                 // A 200 can carry a quota refusal in its SSE body. The client has
                 // already received that stream, so never replay it here; bench the
                 // serving account before its next pinned turn is selected.
@@ -8052,7 +8052,12 @@ fn response_bound_tokens_from_value(value: &Value) -> Vec<MintedToken> {
 /// a missing Responses terminator, while explicit error events still count.
 /// A Codex quota or rate-limit failure also returns [`SseParse::codex_stream_limit`]
 /// so the caller holds that account for subsequent turns without replaying this stream.
-async fn parse_sse_usage<S, B, E>(stream: S, provider: Provider, path: &str) -> SseParse
+async fn parse_sse_usage<S, B, E>(
+    stream: S,
+    provider: Provider,
+    path: &str,
+    bridged: bool,
+) -> SseParse
 where
     S: futures::Stream<Item = Result<B, E>>,
     B: AsRef<[u8]>,
@@ -8180,13 +8185,24 @@ where
                     }
                 }
             }
-            Some("message_delta")
-                if let Some(out) = value
-                    .get("usage")
+            Some("message_delta") => {
+                let usage = value.get("usage");
+                if let Some(out) = usage
                     .and_then(|u| u.get("output_tokens"))
-                    .and_then(Value::as_u64) =>
-            {
-                parsed.output = out;
+                    .and_then(Value::as_u64)
+                {
+                    parsed.output = out;
+                }
+                // Bridged: Kiro reports input only at the end (`contextUsageEvent`), after
+                // `message_start` went out with 0, so the translator's delta carries it.
+                if bridged
+                    && let Some(input) = usage
+                        .and_then(|u| u.get("input_tokens"))
+                        .and_then(Value::as_u64)
+                        .filter(|&n| n > 0)
+                {
+                    parsed.input_total = input;
+                }
             }
             Some("message_stop") => {
                 saw_message_stop = true;

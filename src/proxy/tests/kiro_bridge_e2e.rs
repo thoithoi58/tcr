@@ -426,3 +426,29 @@ async fn kiro_row_without_arn_is_skipped() {
     assert_eq!(stub.seen().len(), 0);
     assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
 }
+
+/// A streamed bridged turn books the input Kiro reports at the end (`contextUsageEvent`, 1.5% of
+/// 200,000 in the fixture), not the 0 its `message_start` carries.
+#[tokio::test]
+async fn streamed_bridged_turn_books_context_usage_input() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(Arc::clone(&manager), "/v1/messages", &claude_body(true)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    body_text(response).await;
+    // Booked by the tee's detached task, which can finish after the client reads EOF.
+    let last_hour = || {
+        manager.snapshot(OffsetDateTime::now_utc()).accounts[0]
+            .usage
+            .as_ref()
+            .map_or_default(|usage| usage.last_hour)
+    };
+    let mut polls = 0u32;
+    while last_hour().requests == 0 && polls < 200 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        polls += 1;
+    }
+    assert_eq!(last_hour().input_tokens, 3000, "polls: {polls}");
+}
