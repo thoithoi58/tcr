@@ -24,6 +24,8 @@ pub(crate) enum WireFold<'a> {
     /// Responses turn closes calls started by the previous response; auxiliary model calls
     /// leave them running.
     Codex { path: &'a str },
+    /// A Kiro request: its wire session is folded in Task 5, so nothing yet.
+    Kiro,
 }
 
 impl WireFold<'_> {
@@ -31,6 +33,7 @@ impl WireFold<'_> {
         match self {
             Self::Anthropic { .. } => Provider::Anthropic,
             Self::Codex { .. } => Provider::Codex,
+            Self::Kiro => Provider::Kiro,
         }
     }
 }
@@ -81,6 +84,7 @@ pub(crate) fn record_served_request(manager: &Manager, served: ServedRequest<'_>
             tool_uses,
             tool_results,
         ),
+        WireFold::Kiro => {}
     }
     manager.push_log(RequestLogEntry {
         time: served.served_at,
@@ -105,6 +109,8 @@ pub(super) struct ServedTurn {
     pub(super) request_model: Option<String>,
     /// Whether the request's one parse found a 1-hour cache breakpoint.
     pub(super) extended_ttl: bool,
+    /// The Kiro model that answered a bridged turn; `None` for every other turn.
+    pub(super) served_model: Option<String>,
 }
 
 impl ServedTurn {
@@ -143,6 +149,7 @@ impl ServedTurn {
             status = status.as_u16(),
             session = ?self.session_key,
             model = record.model.as_deref().unwrap_or("?"),
+            served_model = self.served_model.as_deref(),
             cache_read_tokens = parsed.cache_read,
             cache_creation_tokens = parsed.cache_creation,
             cache_creation_1h_tokens = record.cache_1h,
@@ -166,6 +173,8 @@ impl ServedTurn {
         let session_id = self.wire_session_id.as_deref();
         match self.provider {
             Provider::Codex => manager.record_codex_wire_session_usage(session_id, &record),
+            // Kiro wire sessions are wired in a later task.
+            Provider::Kiro => {}
             Provider::Anthropic => manager.record_wire_session_usage(session_id, &record),
         }
         manager.record_usage(self.idx, record);

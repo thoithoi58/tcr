@@ -262,3 +262,17 @@ fn codex_chips() {
         }
     }
 }
+
+/// A Kiro row's gate chip is never Codex's ChatGPT wording (`UNREACHABLE`, a ChatGPT
+/// `REFUSED`): it reads as a Claude row's until Kiro's own gates land (Task 8).
+#[test]
+fn a_kiro_row_never_reads_a_codex_gate_chip() {
+    let now = anchor();
+    for gate in [GateReason::Reserved, GateReason::Rejected, GateReason::Hold] {
+        let claude = snap_gate("alice@example.com", gate, None);
+        let mut kiro = snap_gate("alice@example.com", gate, None);
+        kiro.provider = Provider::Kiro;
+        kiro.codex.limit_reached_type = Some("rate_limit".to_string());
+        assert_eq!(gate_chip(&kiro, now), gate_chip(&claude, now), "{gate:?}");
+    }
+}

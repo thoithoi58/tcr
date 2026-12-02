@@ -323,12 +323,23 @@ extension ProbeState: Decodable {
 public enum Provider: Equatable, Sendable {
     case anthropic
     case codex
+    case kiro
 
     /// The wire token; `src/base/provider.rs` serialises the Rust enum lowercase.
     public var token: String {
         switch self {
         case .anthropic: return "anthropic"
         case .codex: return "codex"
+        case .kiro: return "kiro"
+        }
+    }
+
+    /// The provider's name in prose: section heads, pool names, summary labels.
+    public var displayName: String {
+        switch self {
+        case .anthropic: return "Claude"
+        case .codex: return "Codex"
+        case .kiro: return "Kiro"
         }
     }
 
@@ -339,6 +350,7 @@ public enum Provider: Equatable, Sendable {
         switch token {
         case "anthropic": return .anthropic
         case "codex": return .codex
+        case "kiro": return .kiro
         default: throw UnknownProviderError(token: token)
         }
     }
@@ -1707,8 +1719,12 @@ public struct Session: Decodable, Equatable, Identifiable, Sendable {
     /// that were priced. A Claude session's cost means exactly what it always meant, a
     /// measured `0.0` included. Everything that prints or sums session dollars reads this.
     public var pricedCostUsd: Double? {
-        if provider == .codex, unpricedRequests >= requests { return nil }
-        return costUsd
+        switch provider {
+        case .anthropic: return costUsd
+        case .codex: return unpricedRequests >= requests ? nil : costUsd
+        // A Kiro plan bills credits, not dollars per request: unpriced is unknown, never $0.
+        case .kiro: return unpricedRequests >= requests ? nil : costUsd
+        }
     }
 
     /// A partial session cost is a lower bound; a rounded zero with unpriced
@@ -2071,7 +2087,14 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
 
     /// A Codex row in a reserved group. A Codex session cannot ask for a group,
     /// so no Codex request can reach this account, whatever its quota says.
-    public var isUnreachable: Bool { provider == .codex && gate == .unknown("reserved") }
+    public var isUnreachable: Bool {
+        switch provider {
+        case .anthropic: return false
+        case .codex: return gate == .unknown("reserved")
+        // kiro-cli cannot ask for a group either.
+        case .kiro: return gate == .unknown("reserved")
+        }
+    }
 
     /// A Codex row the server holds because ChatGPT refused it: the `hold`
     /// gate while ``limitReachedType`` names the limit.
@@ -2088,6 +2111,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// read as refused, and only the help sentence tells them apart. Neither
     /// is a quota window running out, which is spent.
     public var isRefusedHold: Bool {
+        // `limitReachedType` is ChatGPT's word; no Kiro row carries one.
         provider == .codex && gate == .unknown("hold") && limitReachedType != nil
     }
 
@@ -2098,7 +2122,14 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// upstream 403. The other is ``isRefusedHold``, a usage refusal that
     /// names its limit. A Claude row with the same gate reads as it always
     /// has; that gate is decoded on every row, and only a Codex row reads it.
-    public var isForbiddenHold: Bool { provider == .codex && gate == .refused }
+    public var isForbiddenHold: Bool {
+        switch provider {
+        case .anthropic: return false
+        case .codex: return gate == .refused
+        // The server holds a Kiro row on a 403 the same way.
+        case .kiro: return gate == .refused
+        }
+    }
 
     /// When every gate holding this account out lifts, in unix ms, on every
     /// row; `nil` when nothing holds it or nothing says when.
@@ -2447,11 +2478,17 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// account would sit unmeasured forever and never count as capacity. Only
     /// a successful probe stores the empty list, and a failed, timed-out or
     /// rate-limited probe leaves it in place, the same way it leaves a Claude
-    /// row's last bar, so the same `hasBeenProbed` test decides both. Only a
-    /// Codex row carries ``quotaWindows``, so no Claude row's answer moves.
+    /// row's last bar, so the same `hasBeenProbed` test decides both. A Kiro
+    /// login with no credit meter is the same case, and the same evidence. A
+    /// Claude row never carries an empty list, so no Claude row's answer moves.
     public var hasQuotaEvidence: Bool {
-        (quota != nil && probeStatus.hasBeenProbed)
-            || (provider == .codex && quotaWindows == [] && probeStatus.hasBeenProbed)
+        guard probeStatus.hasBeenProbed else { return false }
+        if quota != nil { return true }
+        switch provider {
+        case .anthropic: return false
+        case .codex: return quotaWindows == []
+        case .kiro: return quotaWindows == []
+        }
     }
 
     /// In rotation *and* known to have headroom.
@@ -2473,7 +2510,12 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// read "1 of 1 ready · 1 need re-login" in the same frame, the panel
     /// contradicting itself.
     public var isReady: Bool {
-        if provider == .codex, let gate, gate != .ok { return false }
+        switch provider {
+        case .anthropic: break
+        case .codex: if let gate, gate != .ok { return false }
+        // A Kiro row's gate is read as Codex's is: a held or reserved row serves nothing.
+        case .kiro: if let gate, gate != .ok { return false }
+        }
         return !disabled && health != .needsRelogin && quotaState == .ok && hasQuotaEvidence
     }
 
@@ -2494,7 +2536,13 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// at all. A window the plan does not report is not a reading nobody took; it does
     /// not exist, and the row would claim it does.
     public var reportedWindows: [QuotaWindow] {
-        guard let quotaWindows else { return [.fiveHour, .sevenDay] }
+        guard let quotaWindows else {
+            switch provider {
+            case .anthropic, .codex: return [.fiveHour, .sevenDay]
+            // A Kiro login has one credit meter at most, so an unprobed one draws one row.
+            case .kiro: return [.sevenDay]
+            }
+        }
         var windows: [QuotaWindow] = []
         for kind in quotaWindows {
             let window: QuotaWindow = kind == .fiveHour ? .fiveHour : .sevenDay
@@ -2554,17 +2602,26 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// Not a Claude card, though it draws the same button: reserving it there would
     /// move every signed-out Claude card's name, which the Claude panel keeps as it is.
     public var reservesReloginInNameRow: Bool {
-        provider == .codex && health == .needsRelogin
+        switch provider {
+        case .anthropic: return false
+        case .codex: return health == .needsRelogin
+        case .kiro: return health == .needsRelogin
+        }
     }
 
-    /// `"5h"`, `"7d"`, or the length a Codex plan reported for that slot (`"30d"`).
+    /// `"5h"`, `"7d"`, or the length a Codex plan or a Kiro credit meter reported for
+    /// that slot (`"30d"`).
     ///
-    /// Only a Codex row reads its window's length: a Claude row's labels are fixed, and
-    /// a row whose length is not on the wire keeps the fixed label too, as every row
-    /// drew before lengths were reported.
+    /// A Claude row's labels are fixed, and a row whose length is not on the wire keeps
+    /// the fixed label too, as every row drew before lengths were reported.
     public func windowLabel(for window: QuotaWindow) -> String {
         let fixed = window == .fiveHour ? "5h" : "7d"
-        guard provider == .codex else { return fixed }
+        switch provider {
+        case .anthropic: return fixed
+        case .codex: break
+        // A Kiro credit meter rides the weekly slot with its own length (43200 minutes).
+        case .kiro: break
+        }
         let minutes = window == .fiveHour ? fiveHourWindowMinutes : sevenDayWindowMinutes
         guard let minutes, minutes > 0 else { return fixed }
         return QuotaFormat.windowLabel(minutes: minutes)
@@ -2658,8 +2715,12 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// free, so that row's tokens are told alone. A Claude row's measured zero stays.
     private func drawnCost(_ bucket: UsageTotals) -> Double? {
         guard let cost = bucket.measuredCost else { return nil }
-        if provider == .codex, QuotaFormat.usd(cost) == "$0.00" { return nil }
-        return cost
+        switch provider {
+        case .anthropic: return cost
+        case .codex: return QuotaFormat.usd(cost) == "$0.00" ? nil : cost
+        // Kiro is not billed per request either, so `$0.00` would claim free traffic.
+        case .kiro: return QuotaFormat.usd(cost) == "$0.00" ? nil : cost
+        }
     }
 
     /// `"$9.41 today"` for a day bucket, the figure unchanged for a window one.
@@ -2926,7 +2987,14 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     public var rotation: RotationState? {
         if disabled || isParkedByGroup { return nil }
         if health == .needsRelogin || isRejected { return nil }
-        if servesGroupTrafficOnly { return provider == .codex ? nil : .groupOnly }
+        if servesGroupTrafficOnly {
+            switch provider {
+            case .anthropic: return .groupOnly
+            // Both read unreachable instead (``isUnreachable``): none of their requests asks for a group.
+            case .codex: return nil
+            case .kiro: return nil
+            }
+        }
         return .rotating
     }
 
@@ -2962,9 +3030,15 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
                 + "no sweep will."
         }
         if isRejected {
-            if provider == .codex { return CodexCardFacts.stateHelp(self, now: Date()) }
-            return "Anthropic has rejected this account, so the router will never "
-                + "select it however healthy its quota looks."
+            switch provider {
+            case .anthropic:
+                return "Anthropic has rejected this account, so the router will never "
+                    + "select it however healthy its quota looks."
+            case .codex: return CodexCardFacts.stateHelp(self, now: Date())
+            case .kiro:
+                return "Kiro refused this account, so the router will not select it "
+                    + "however healthy its quota looks."
+            }
         }
         if !hasQuotaEvidence {
             return "Nothing has been measured about this account yet — not a zero "
@@ -3000,14 +3074,17 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// them with, and says first when that is one window (`weekly window only`) or
     /// none (`no usage windows reported`), so a listener does not wait for a 5-hour
     /// reading that does not exist. Its credits come last, as the card shows them.
+    /// A Kiro card speaks its one credit meter by its length (`30d window only`), or
+    /// says it has none (`no credit meter for this login`).
     public func cardSummaryLabel(
         now: Date, isControl: Bool = false, namesProvider: Bool = false
     ) -> String {
         var parts = [name]
-        if provider == .codex {
-            parts.append("Codex account")
-        } else if namesProvider {
-            parts.append("Claude account")
+        switch provider {
+        case .anthropic: if namesProvider { parts.append("Claude account") }
+        case .codex: parts.append("Codex account")
+        // Like Codex, no plan word or pill names Kiro, so the card always says it.
+        case .kiro: parts.append("Kiro account")
         }
         if let plan, !plan.isEmpty { parts.append(plan) }
         if isControl { parts.append("control account") }
@@ -3017,14 +3094,25 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
             (label: "5h", value: fiveHour, state: fiveHourState, reset: fiveHourResetAtMs),
             (label: "7d", value: sevenDay, state: sevenDayState, reset: sevenDayResetAtMs),
         ]
-        if provider == .codex {
-            let reported = reportedWindows
+        let reported = reportedWindows
+        switch provider {
+        case .anthropic: break
+        case .codex:
             if reported == [.sevenDay] {
                 let label = windowLabel(for: .sevenDay)
                 parts.append(label == "7d" ? "weekly window only" : "\(label) window only")
             } else if reported.isEmpty {
                 parts.append("no usage windows reported")
             }
+        case .kiro:
+            if reported.isEmpty {
+                parts.append(KiroCardFacts.noMeterLine.lowercased())
+            } else {
+                parts.append("\(windowLabel(for: .sevenDay)) window only")
+            }
+        }
+        // Codex and Kiro report their windows on the wire; a Claude card keeps its fixed two.
+        if provider != .anthropic {
             windows = reported.map { window in
                 window == .fiveHour
                     ? (
@@ -3308,8 +3396,12 @@ public struct FleetTally: Equatable, Sendable {
         /// provider's own: Anthropic rejects a Claude account, ChatGPT refuses
         /// a Codex one. Every other bucket reads the same for both.
         public func phrase(for provider: Provider) -> String {
-            if self == .rejected, provider == .codex { return "refused by ChatGPT" }
-            return phrase
+            guard self == .rejected else { return phrase }
+            switch provider {
+            case .anthropic: return phrase
+            case .codex: return "refused by ChatGPT"
+            case .kiro: return "refused by Kiro"
+            }
         }
 
         /// The same bucket as the v4 account card's state PILL: `OK`, `Near`,
@@ -3341,8 +3433,12 @@ public struct FleetTally: Equatable, Sendable {
         /// everywhere else. One function, beside the register it extends, so
         /// the card and anything after it read one answer.
         public func pillText(for provider: Provider) -> String {
-            if self == .rejected, provider == .codex { return "Refused" }
-            return pillText
+            guard self == .rejected else { return pillText }
+            switch provider {
+            case .anthropic: return pillText
+            case .codex: return "Refused"
+            case .kiro: return "Refused"
+            }
         }
 
         /// The bucket an *enabled* account's quota state falls into.
@@ -3808,6 +3904,19 @@ public struct Fleet: Equatable, Sendable {
     public var holdsCodex: Bool { accounts.contains { $0.provider == .codex } }
     /// Whether any row is an Anthropic account, in any state.
     public var holdsAnthropic: Bool { accounts.contains { $0.provider == .anthropic } }
+    /// Whether any row is a Kiro account, in any state.
+    public var holdsKiro: Bool { accounts.contains { $0.provider == .kiro } }
+
+    /// The providers the fleet holds a row of, in the panel's order: Claude, Codex, Kiro.
+    public var providers: [Provider] {
+        [Provider.anthropic, .codex, .kiro].filter { provider in
+            accounts.contains { $0.provider == provider }
+        }
+    }
+
+    /// Whether any row serves a client other than Claude Code: the fleet that counts and
+    /// lists each provider apart. A Claude-only fleet, and the empty one, is not.
+    public var holdsNonClaudeAccount: Bool { providers.contains { $0 != .anthropic } }
 
     public var toolsTotalCalls: Int { sessions.reduce(0) { $0 + $1.tools.calls } }
     public var toolsTotalErrors: Int { sessions.reduce(0) { $0 + $1.tools.errors } }

@@ -379,8 +379,11 @@ mod tests {
     #[test]
     fn refused_path_kind_names_the_codex_refusal_for_a_codex_path() {
         let codex = crate::base::provider::CODEX_RESPONSES_PATH;
-        assert!(!serve_is_allowed_for_path(codex), "precondition: refused");
-        let kind = refused_path_kind(codex);
+        assert!(
+            !serve_is_allowed_for_path(crate::base::provider::Provider::Codex, codex),
+            "precondition: refused"
+        );
+        let kind = refused_path_kind(crate::base::provider::Provider::Codex, codex);
         assert!(
             kind.contains("Codex") && !kind.contains("client-credential"),
             "{kind}"
@@ -388,11 +391,11 @@ mod tests {
 
         let credential = "/v1/sessions";
         assert!(
-            !serve_is_allowed_for_path(credential),
+            !serve_is_allowed_for_path(crate::base::provider::Provider::Anthropic, credential),
             "precondition: refused"
         );
         assert_eq!(
-            refused_path_kind(credential),
+            refused_path_kind(crate::base::provider::Provider::Anthropic, credential),
             "a client-credential or local-control path"
         );
     }
@@ -417,16 +420,18 @@ mod tests {
                 !relay_path_is_routable(path),
                 "precondition: {path} is unroutable"
             );
-            assert!(
-                !serve_is_allowed_for_path(path),
-                "precondition: {path} is refused"
-            );
-            assert_eq!(
-                refused_path_kind(path),
-                "an unroutable path (one the upstream URL parser would read differently than \
-                 it is spelled)",
-                "{path}"
-            );
+            for provider in crate::base::provider::Provider::ALL {
+                assert!(
+                    !serve_is_allowed_for_path(provider, path),
+                    "precondition: {path} is refused"
+                );
+                assert_eq!(
+                    refused_path_kind(provider, path),
+                    "an unroutable path (one the upstream URL parser would read differently \
+                     than it is spelled)",
+                    "{path}"
+                );
+            }
         }
     }
 }

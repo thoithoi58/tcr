@@ -79,7 +79,8 @@ use accounts::account_runtime::match_listed;
 pub use accounts::account_runtime::{AccountRuntime, AccountStatus};
 pub use accounts::add_account::{AddAccountOutcome, AddPersist};
 pub use accounts::control_account::{
-    CODEX_HAS_NO_CONTROL_ACCOUNT, ControlPersist, SetControlOutcome, codex_control_refusal,
+    CODEX_HAS_NO_CONTROL_ACCOUNT, ControlPersist, KIRO_HAS_NO_CONTROL_ACCOUNT, SetControlOutcome,
+    codex_control_refusal, kiro_control_refusal,
 };
 pub use accounts::disable_and_priority::{DisablePersist, SetDisabledOutcome, SetPriorityOutcome};
 pub use resets::claude::{ClaudeResetError, ClaudeResetOutcome, ClaudeResetResponse};
@@ -138,6 +139,10 @@ const REQUEST_LOG_CAPACITY: usize = 200;
 /// is clamped so an account is always revalidated within the window rather than
 /// pinned out for hours with no live request to clear the hold (finding #5).
 const MAX_RATE_LIMIT_HOLD_SECONDS: i64 = 3600;
+
+/// How long a Kiro 402 holds an account whose credit reset is unknown (spec: one hour, then
+/// re-probe).
+const KIRO_UNKNOWN_RESET_HOLD_SECONDS: i64 = 3600;
 
 /// How long an upstream 403 holds the refused account out of rotation. Short on
 /// purpose: a 403 can be about one model or one request, not the whole account,
@@ -420,6 +425,7 @@ impl PendingCodexWriteback {
     pub(in crate::manager) fn from_config(account: &config::Account) -> Option<Self> {
         match account.provider {
             crate::base::provider::Provider::Anthropic => return None,
+            crate::base::provider::Provider::Kiro => return None,
             crate::base::provider::Provider::Codex => {}
         }
         account.codex_home.as_ref()?;
@@ -465,7 +471,7 @@ impl PendingCodexWriteback {
 /// from `path` alone (the caller's already query-stripped request path), never
 /// from a session/affinity key — see [`classify_request`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::manager) enum RequestClass {
+pub(crate) enum RequestClass {
     /// `/v1/messages`, `/v1/messages/count_tokens` and Codex's
     /// `/backend-api/codex/responses` — pool only. **Never** the control
     /// account, even when `controlAccount` names an ENABLED (pooled) account —
@@ -496,17 +502,28 @@ pub(in crate::manager) enum RequestClass {
 // that credential IS the control account. So the control-preferred pick below
 // is the bearer-less fallback, not the identity plane's main road.
 
-/// Classify an unpinned request's path into the three-way split. Inference is
-/// whatever the path's own provider calls inference
+/// Classify an unpinned request into the three-way split. `provider` is the one `handle`
+/// computed ([`crate::base::provider::Provider::of_request`]) and `target` the request's
+/// `x-amz-target`. Inference is whatever that provider calls inference: a Kiro request by its
+/// target ([`crate::base::provider::Provider::is_kiro_inference`]), since every Kiro call is
+/// `POST /`; any other by its path
 /// ([`crate::base::provider::Provider::is_inference_path`]): exact matches only,
 /// which keeps `stable_session_key`'s `/v1/messages/count_tokens must NOT
 /// prefix-match /v1/messages` guard, read from the one list in
 /// `crate::base::provider` rather than a copy here that could drift from it. Prefix
 /// match for the two noise paths, matching the bridge's own examples
 /// (`/api/event_logging/v2/batch`, and any `/mcp-registry...` route).
-pub(in crate::manager) fn classify_request(path: &str) -> RequestClass {
-    let provider = crate::base::provider::Provider::of_path(path);
-    if provider.is_inference_path(path) {
+pub(crate) fn classify_request(
+    provider: crate::base::provider::Provider,
+    path: &str,
+    target: Option<&str>,
+) -> RequestClass {
+    use crate::base::provider::Provider;
+    let inference = match provider {
+        Provider::Kiro => target.is_some_and(Provider::is_kiro_inference),
+        Provider::Anthropic | Provider::Codex => provider.is_inference_path(path),
+    };
+    if inference {
         RequestClass::Inference
     } else if path.starts_with("/api/event_logging") || path.starts_with("/mcp-registry") {
         RequestClass::Noise
@@ -626,6 +643,10 @@ pub struct Manager {
     /// Where a Codex account's requests go ([`config::Config::codex_upstream`]). Read
     /// through [`Self::upstream_for`]; `upstream` above stays the Anthropic origin.
     codex_upstream: String,
+    /// [`config::Config::kiro_upstream`]: the test origin that replaces every Kiro host.
+    kiro_upstream: Option<String>,
+    /// Boot-time snapshot of [`config::Config::kiro_serves_claude`].
+    kiro_serves_claude: bool,
     proxy_api_key: Option<String>,
     /// The request key ([`crate::request_key`]), a boot-time snapshot of
     /// `proxy.requestKey` like `proxy_api_key` above. `None` holds no key, and then
@@ -664,6 +685,10 @@ pub struct Manager {
     /// caller or a test that did not ask for one: such a process runs no fan
     /// control, its status carries no `fanControl`, and `/_tcr/fan` says so.
     fan: std::sync::OnceLock<Arc<crate::stores::fan::FanHandle>>,
+    /// The incident log ([`crate::stores::incidents`]), set once by the binary after the bind
+    /// ([`Self::set_incident_log`]). Unset in a library caller or a test that did not ask for
+    /// one: such a process records no incidents.
+    incident_log: std::sync::OnceLock<PathBuf>,
     /// The Codex 429s this process sent itself in the last ten minutes, and the latest one
     /// ([`Self::note_codex_refusal`], [`Self::codex_traffic`]). A leaf lock, never held with
     /// another. In memory only: a restart empties it.
@@ -838,6 +863,7 @@ pub struct Manager {
     next_revalidation_at_ms: std::sync::atomic::AtomicI64,
     /// Codex has its own revalidation budget; a Claude fallback never spends it.
     next_codex_revalidation_at_ms: std::sync::atomic::AtomicI64,
+    next_kiro_revalidation_at_ms: std::sync::atomic::AtomicI64,
     /// Connection-scoped affinity for NOISE traffic (`/api/event_logging`,
     /// `/mcp-registry` — see [`classify_request`]): connection key
     /// ([`crate::proxy::SessionKey`]'s wrapped `u64`, minted per-connection by
@@ -974,7 +1000,25 @@ impl Manager {
         match provider {
             crate::base::provider::Provider::Anthropic => &self.upstream,
             crate::base::provider::Provider::Codex => &self.codex_upstream,
+            // Kiro hosts are per region and per target (`Self::kiro_origin`); only the test
+            // override is one origin.
+            crate::base::provider::Provider::Kiro => self.kiro_upstream.as_deref().unwrap_or(""),
         }
+    }
+
+    /// The origin a Kiro call with `x-amz-target` `target` goes to for account `idx`: the
+    /// `kiroUpstream` override, else the host for its profile ARN's region
+    /// ([`crate::base::provider::kiro_host`]).
+    pub fn kiro_origin(&self, idx: usize, target: &str) -> String {
+        if let Some(origin) = &self.kiro_upstream {
+            return origin.clone();
+        }
+        let arn = self.kiro_profile_arn(idx).unwrap_or_default();
+        let region = crate::base::provider::kiro_arn_region(&arn).unwrap_or("us-east-1");
+        format!(
+            "https://{}",
+            crate::base::provider::kiro_host(target, region)
+        )
     }
 
     /// Hard state of account `idx` — lets the proxy skip an account that a
@@ -995,6 +1039,8 @@ impl Manager {
         accounts.get(idx).is_some_and(|account| {
             Self::hard_ok(
                 account,
+                // Asked of the account's own provider: replay names the account, not a request.
+                &account.provider.into(),
                 self.global_threshold,
                 self.fable_weekly_threshold,
                 now,

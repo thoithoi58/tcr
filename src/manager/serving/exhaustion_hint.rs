@@ -162,6 +162,8 @@ impl Manager {
             Some(crate::base::provider::Provider::Codex) => {
                 Some(self.codex_candidate_indices(only, group))
             }
+            // Kiro: no candidate fold; the provider filter below narrows to Kiro rows.
+            Some(crate::base::provider::Provider::Kiro) => None,
             Some(crate::base::provider::Provider::Anthropic) | None => None,
         };
         let groups = self.groups();
@@ -200,6 +202,8 @@ impl Manager {
             if reason == GateReason::Rejected {
                 match account.provider {
                     crate::base::provider::Provider::Anthropic => {}
+                    // Codex-only: the all-rejected Codex fold.
+                    crate::base::provider::Provider::Kiro => {}
                     crate::base::provider::Provider::Codex => {
                         if let Some(at) = Self::rejected_codex_free_at_ms(account, threshold, now) {
                             rejected_codex_soonest =
@@ -374,7 +378,13 @@ impl Manager {
         free_at: Option<OffsetDateTime>,
     ) -> (GateReason, Option<OffsetDateTime>) {
         match account.provider {
-            crate::base::provider::Provider::Anthropic => return (gate, free_at),
+            crate::base::provider::Provider::Anthropic => {
+                return (gate, free_at);
+            }
+            // Codex-only: ChatGPT's refusal windows.
+            crate::base::provider::Provider::Kiro => {
+                return (gate, free_at);
+            }
             crate::base::provider::Provider::Codex => {}
         }
         if gate != GateReason::Rejected {

@@ -57,6 +57,8 @@ pub(crate) fn carries_ticks(provider: Provider, headers: &reqwest::header::Heade
         Provider::Codex => CODEX_TICK_HEADERS
             .iter()
             .any(|(utilization, _)| headers.contains_key(*utilization)),
+        // Kiro: no tick headers known yet, so no Kiro fit trains from headers; its probe readings fold in through `apply_usage`.
+        Provider::Kiro => false,
     }
 }
 
@@ -116,6 +118,8 @@ pub(crate) fn header_ticks(
                 )
             }))
         }
+        // Kiro: unreachable through `carries_ticks`, which knows no Kiro tick header.
+        Provider::Kiro => None,
         Provider::Codex => {
             // The parser owns primary/secondary length mapping and same-window merging.
             // All supplied slots need explicit resets before that merged reading is exact.
@@ -517,6 +521,8 @@ mod response_header_tests {
                     ]
                 })
                 .collect(),
+            // Kiro has no tick headers.
+            Provider::Kiro => vec![],
             Provider::Codex => [("primary", 10080, 604_800), ("secondary", 300, 18_000)]
                 .into_iter()
                 .flat_map(|(slot, minutes, seconds)| {
@@ -573,7 +579,10 @@ mod response_header_tests {
         // response headers while it is held, then record its usage at the body's end
         // (here in the same millisecond, the tightest case) and release the guard. Each
         // reading therefore brackets every request before its own.
-        for (idx, provider) in Provider::ALL.into_iter().enumerate() {
+        for (idx, provider) in [Provider::Anthropic, Provider::Codex]
+            .into_iter()
+            .enumerate()
+        {
             for step in 0..=24 {
                 let at = now + time::Duration::seconds(step * 2);
                 let flight = manager.enter_in_flight_at(idx, at);
@@ -1396,6 +1405,35 @@ mod reviewer_lower_watermark {
         assert!(
             !readiness(-2000),
             "a record stamped at the lower reading cannot enter its interval"
+        );
+    }
+}
+
+#[cfg(test)]
+mod kiro_tick_tests {
+    use super::*;
+
+    /// Codex's tick headers on a response, as a Kiro response could only carry by accident.
+    fn codex_headers() -> reqwest::header::HeaderMap {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("x-codex-primary-used-percent", "40".parse().unwrap());
+        headers.insert("x-codex-primary-reset-at", "1767225600".parse().unwrap());
+        headers
+    }
+
+    /// Kiro has no tick headers, so Codex's names never train a Kiro fit.
+    #[test]
+    fn kiro_never_reads_codex_tick_headers() {
+        let headers = codex_headers();
+        assert!(carries_ticks(Provider::Codex, &headers), "control");
+        assert!(!carries_ticks(Provider::Kiro, &headers));
+        assert!(
+            header_ticks(
+                Provider::Kiro,
+                &headers,
+                &crate::records::quota::Quota::default()
+            )
+            .is_none()
         );
     }
 }

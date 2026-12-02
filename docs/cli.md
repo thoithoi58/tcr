@@ -103,6 +103,8 @@ start, because log lines can carry account emails; if it cannot be made owner-on
 refuses to log there rather than writing into a world-readable directory. `XDG_CACHE_HOME`
 relocates it.
 
+Crash and bridge-failure evidence goes to a separate file, `~/.cache/tcr/incidents.jsonl` (also relocated by `XDG_CACHE_HOME`), which outlives the five daily logs. Each line is one JSON record with `ts`, `kind` and the running `build_sha`: a `panic` record holds the panic's message, location, thread and backtrace, and a `kiro_bridge_400` record holds the Kiro account, Kiro's error body (capped at 4 KB) and a content-free `shape` of the request tcr sent (turn counts, text lengths, tool names). `shape` never contains prompt text, tool inputs, tool results, tokens, the profile ARN or the conversation id. Kiro's `body` and a panic's `message` are passed through as-is and could quote request content, so the file is `0600`, owner-only like the server log, which already holds the same body; it is not written if it cannot be made owner-only; past 5 MB it is renamed to `incidents.jsonl.1`, replacing the older one.
+
 ### The dashboard with Codex accounts
 
 With a Codex account in the fleet, the dashboard tells the two providers apart. A fleet with no
@@ -598,7 +600,7 @@ whatever it finds.
 
 Runs the browser OAuth flow and adds the resulting account to the pool. With `--codex` it signs
 in a Codex account instead, by running `codex login` in a folder of tcr's own; with `--from-codex`
-it imports the login the `codex` CLI already holds.
+it imports the login the `codex` CLI already holds; with `--from-kiro` it imports the login `kiro-cli` holds.
 
 | flag | type | default | effect |
 |---|---|---|---|
@@ -610,8 +612,64 @@ it imports the login the `codex` CLI already holds.
 | `--from-codex` | bool | `false` | add a Codex account from the login the `codex` CLI on this machine already holds — see below. Refused together with `--token` or `--from-claude-code` |
 | `--codex` | bool | `false` | sign in a Codex account by running `codex login` in a throwaway folder of tcr's own, so the `codex` CLI keeps its own login — see below. Refused together with `--token`, `--from-claude-code` or `--from-codex` |
 | `--codex-home <dir>` | path | none | read `<dir>/auth.json` instead of `$CODEX_HOME/auth.json`; accepted only with `--from-codex` |
+| `--from-kiro` | bool | `false` | add a Kiro account from the login `kiro-cli` holds on this machine — see below. Refused together with `--token`, `--from-claude-code`, `--from-codex` or `--codex` |
+| `--kiro-db <file>` | path | none | read the kiro-cli database at `<file>` instead of the default place; accepted only with `--from-kiro` |
 | `--name <name>` | string | none | name this account explicitly instead of letting `login` mint a name for it; refused when another account already has that name |
 | `--non-interactive` | bool | `false` | drive the login from another program: never reads stdin, never opens the browser itself (under `--codex`, `codex` opens it), reports progress as JSON lines — see below |
+
+### `--from-kiro`: importing the login kiro-cli already has
+
+```bash
+kiro-cli login                 # once, if kiro-cli is signed out
+tcr login --from-kiro
+tcr login --from-kiro --name work-kiro
+```
+
+tcr reads kiro-cli's login with the system `sqlite3`, read-only, from
+`~/Library/Application Support/kiro-cli/data.sqlite3` on macOS (`~/.local/share/kiro-cli/data.sqlite3`
+elsewhere), or from the file `--kiro-db` names. The environment variable `TCR_KIRO_AUTH` names a JSON file
+of the same shape (`{"token": {…}, "registration": {…}, "profile": {"arn": …}}`) to read instead,
+for a machine without `sqlite3`. The row is a Kiro account (`provider: kiro`) named
+`kiro-<last 6 characters of the profile id>` unless `--name` says otherwise; its identity is the
+profile ARN, so importing the same profile again updates that row in place. A logged-out
+kiro-cli, a missing database and a missing `sqlite3` each end in one line saying what to do,
+with nothing written. `tcr login --account <a Kiro account>` is refused and names this command.
+
+Point kiro-cli at the proxy, and back:
+
+```bash
+kiro-cli settings api.krs.service '{"endpoint":"http://127.0.0.1:3456","region":"us-east-1"}'
+kiro-cli settings api.cps.service '{"endpoint":"http://127.0.0.1:3456","region":"us-east-1"}'
+kiro-cli settings api.codewhisperer.service '{"endpoint":"http://127.0.0.1:3456","region":"us-east-1"}'
+
+kiro-cli settings --delete api.krs.service
+kiro-cli settings --delete api.cps.service
+kiro-cli settings --delete api.codewhisperer.service
+```
+
+[Troubleshooting](troubleshooting.md#a-kiro-account-says-it-needs-sign-in) has what goes wrong.
+
+#### Claude Code on a Kiro account
+
+Off by default. With `"kiroServesClaude": true` in the config (read at boot, so restart the proxy),
+a Kiro account may also serve Claude Code's `/v1/messages` requests: tcr converts each one to Kiro's
+chat call and converts the reply back. Only `/v1/messages` is bridged, never `count_tokens`.
+
+- A Kiro row serves a request only if it lists a model in the requested family (Opus, Sonnet,
+  Haiku) and the estimated input fits that model's max input tokens. Otherwise Anthropic serves it.
+- The client sees `message.model` as the Kiro model id that answered, such as `claude-sonnet-4.6` or
+  `claude-opus-4.5`, which may be older than the model it asked for.
+- An unmetered Kiro account takes a fair share of new sessions, not all of them.
+- Thinking blocks are dropped, and an image becomes the text `[image omitted]`.
+- `tool_choice` is not honoured, so a call that forces a tool may get text back instead.
+- A turn that asks for web search or another server tool never goes to Kiro, which would answer
+  without running it.
+- A session that moves between a Kiro account and an Anthropic one sends its whole prompt again
+  uncached, a cold prefix, as any move between accounts does.
+- A turn Kiro served has `served_model=` on its `request usage` log line, naming the Kiro model;
+  a turn Anthropic served has no such field.
+
+To turn it off, set the key to `false` or remove it, then restart.
 
 ### `--codex`: a Codex login of tcr's own
 

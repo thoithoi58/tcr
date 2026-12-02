@@ -253,6 +253,9 @@ pub(crate) async fn run_server(args: ServerArgs) -> anyhow::Result<()> {
         }
     };
     let bound = handle.addr();
+    handle
+        .manager()
+        .set_incident_log(tcr::base::paths::cache_dir().incidents_file());
 
     // Fan control: a binary-only side effect like the caches above, because
     // `fan.json` is one shared file and the helper takes one holder. Started

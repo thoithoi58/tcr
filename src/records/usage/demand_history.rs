@@ -19,6 +19,8 @@ pub(crate) fn family(provider: Provider, model: Option<&str>) -> Option<String> 
     match provider {
         Provider::Anthropic => crate::base::model::family(model).map(str::to_owned),
         Provider::Codex => Some(model.to_owned()),
+        // The raw id, keyed inside Kiro's own history slot (`slot`).
+        Provider::Kiro => Some(model.to_owned()),
     }
 }
 
@@ -79,7 +81,7 @@ struct ProviderHistory {
 /// contribute no coverage. Malformed, unknown or lost evidence marks the whole snapshot partial.
 #[derive(Debug, Default)]
 pub(crate) struct History {
-    providers: [ProviderHistory; 2],
+    providers: [ProviderHistory; 3],
     live_since: Option<i64>,
     newest: Option<i64>,
     /// The hour and minute of `newest` the maps were last pruned to. Pruning walks every
@@ -95,6 +97,7 @@ const fn slot(provider: Provider) -> usize {
     match provider {
         Provider::Anthropic => 0,
         Provider::Codex => 1,
+        Provider::Kiro => 2,
     }
 }
 
@@ -392,7 +395,7 @@ mod tests {
         // reaches 10 minutes to 40 days back.
         let mut ts = start;
         // The largest hours, minutes and covered map each provider reached.
-        let mut most = [[0_usize; 3]; 2];
+        let mut most = [[0_usize; 3]; 3];
         for i in 0..4_000_i64 {
             ts += [42_000, 61_000, 3_600_000, 5_400_000][(i % 4) as usize];
             let at = if i % 7 == 0 {
@@ -444,8 +447,10 @@ mod tests {
             }
             assert_eq!(history.partial, reference.partial);
         }
+        // Kiro (slot 2) records no demand yet; only Anthropic and Codex are walked.
         assert!(
             most.iter()
+                .take(2)
                 .all(|[hours, minutes, covered]| *hours > 100 && *minutes > 0 && *covered > 24),
             "the walk must exercise every map of both providers: {most:?}"
         );

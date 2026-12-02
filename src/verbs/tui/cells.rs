@@ -107,6 +107,9 @@ pub(super) fn quota_cell(state: QuotaState) -> (&'static str, Style) {
 /// other gate it shares with a Claude row reads the same on both.
 pub(super) fn gate_chip(account: &AccountSnapshot, now: OffsetDateTime) -> (String, Style) {
     match account.provider {
+        // Kiro reads the shared chips until its own gates land (Task 8): the Codex ones
+        // speak ChatGPT's terms and read the Codex slot.
+        Provider::Kiro => {}
         Provider::Anthropic => {}
         Provider::Codex => {
             if let Some(chip) = codex_gate_chip(account, now) {

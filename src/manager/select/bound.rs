@@ -34,7 +34,17 @@ impl Manager {
         let parked = self.parked_groups();
         let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
         accounts.get(idx).is_some_and(|account| {
-            Self::account_hard_ok(account, now_ms, group, &reserved, &parked, warm)
+            // Asked of the account's own provider: history is bound to the account that minted
+            // it, which answers its own provider's requests.
+            Self::account_hard_ok(
+                account,
+                &account.provider.into(),
+                now_ms,
+                group,
+                &reserved,
+                &parked,
+                warm,
+            )
                 // "Holds" means this account answers the next request itself and every
                 // other account is benched for it, so a rejection that merely clears
                 // while the cache is warm (which `account_hard_ok` lets through to keep a
@@ -97,6 +107,11 @@ impl Manager {
             crate::base::provider::Provider::Codex => {
                 self.codex_accounts_with_unsupported_exit().contains(&idx)
             }
+            // The slot set is every provider's strict peer exit
+            // (`Account::has_unsupported_strict_peer_exit`), and Kiro cannot exit from a peer.
+            crate::base::provider::Provider::Kiro => {
+                self.codex_accounts_with_unsupported_exit().contains(&idx)
+            }
         };
         if unsupported_exit {
             return None;
@@ -114,6 +129,7 @@ impl Manager {
         if outside_strict_group
             || !Self::hard_ok(
                 account,
+                &account.provider.into(),
                 self.global_threshold,
                 self.fable_weekly_threshold,
                 now,

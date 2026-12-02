@@ -27,6 +27,11 @@ pub(super) fn refuse_a_non_claude_row(account: &Account) -> anyhow::Result<()> {
             reason: codex_account_login_refusal(&account.name),
         }
         .into()),
+        crate::base::provider::Provider::Kiro => anyhow::bail!(
+            "'{}' is a Kiro account; `tcr login` signs in Claude accounts only. Re-import it with \
+             `tcr login --from-kiro`. Nothing was written.",
+            account.name
+        ),
     }
 }
 
@@ -56,6 +61,11 @@ pub fn codex_relogin_target<'a>(config: &'a Config, query: &str) -> anyhow::Resu
     let row = config.resolve_account(query)?;
     match row.provider {
         crate::base::provider::Provider::Codex => Ok(row),
+        // Kiro login is wired in a later task.
+        crate::base::provider::Provider::Kiro => Err(anyhow::anyhow!(
+            "'{}' is a Kiro account; Kiro login is wired in a later task.",
+            row.name
+        )),
         crate::base::provider::Provider::Anthropic => Err(LoginRefusal {
             code: LoginRefusal::ACCOUNT_IS_CLAUDE,
             reason: claude_account_codex_login_refusal(&row.name),

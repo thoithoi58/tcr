@@ -24,6 +24,7 @@ fn retry_after_hint_uses_seven_day_oi_window() {
             extra_usage_usd: None,
             codex: None,
             claude_resets: None,
+            kiro: None,
         },
     );
     // A FABLE request (`is_fable = true`) is the only one gated by the 7d_oi
@@ -388,6 +389,7 @@ fn rejected_account_reports_a_rejected_gate() {
     assert!(
         !Manager::account_hard_ok(
             &a,
+            &crate::base::provider::Provider::Anthropic.into(),
             now_ms,
             None,
             &HashSet::new(),
@@ -782,6 +784,7 @@ fn gate_and_hard_ok_agree_on_every_variant() {
 
             let hard_ok = Manager::account_hard_ok(
                 &runtime,
+                &crate::base::provider::Provider::Anthropic.into(),
                 now_ms,
                 None,
                 &reserved,

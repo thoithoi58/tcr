@@ -140,7 +140,7 @@ public enum PollState: Equatable {
     /// account.
     public func capacityFraction(cupPool: MenuBarCupPool) -> Double? {
         guard case .loaded(let fleet) = self else { return nil }
-        guard fleet.holdsCodex else {
+        guard fleet.holdsNonClaudeAccount else {
             guard fleet.enabledCount > 0 else { return nil }
             return Double(fleet.readyCount) / Double(fleet.enabledCount)
         }
@@ -176,7 +176,7 @@ public enum PollState: Equatable {
             return claudeOnlyTooltipSentence
         }
         let sentence: String
-        if fleet.holdsBothProviders {
+        if fleet.holdsMultipleProviders {
             let governing = fleet.governingPool(cupPool, now: now)?.provider
             sentence = pools.map { pool in
                 let line =
@@ -184,7 +184,8 @@ public enum PollState: Equatable {
                 return pool.provider == governing ? line + " · shown on the icon" : line
             }.joined(separator: "\n")
         } else {
-            guard let only = pools.first?.countsSentence(nounPrefix: "Codex ") else {
+            guard let only = pools.first.flatMap({ $0.countsSentence(nounPrefix: "\($0.name) ") })
+            else {
                 return summary
             }
             sentence = only
@@ -229,7 +230,7 @@ public enum PollState: Equatable {
             "\(count) \(count == 1 ? "tool" : "tools") running"
         }
         let asking = PeerAdmission.knockBarSentence(count: knocks)
-        guard loadedFleet?.holdsBothProviders == true else {
+        guard loadedFleet?.holdsMultipleProviders == true else {
             var line = sentence
             if let running { line += " · \(running)" }
             if awake { line = "\(line) · \(KeepAwakeGlyph.accessibilityDescription)" }
@@ -318,7 +319,7 @@ public enum PollState: Equatable {
         switch self {
         case .toolMissing, .commandFailed, .undecodable:
             return .failed
-        case .loaded(let fleet) where fleet.holdsCodex:
+        case .loaded(let fleet) where fleet.holdsNonClaudeAccount:
             if fleet.governingPool(cupPool)?.isNear == true { return .near }
             return awake ? .awake : .template
         case .loaded(let fleet) where fleet.capacityGlyphState == .near:

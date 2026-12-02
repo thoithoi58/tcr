@@ -61,6 +61,11 @@ pub(super) const CREDENTIAL_VERSION: u64 = 1;
 /// start on the config until it is upgraded, which the import says.
 const CODEX_CREDENTIAL_VERSION: u64 = 2;
 
+/// A Kiro row carries 3, for the reason a Codex row carries 2: a build that cannot tell
+/// providers apart would read the row as a Claude account and send the AWS bearer to
+/// Anthropic. A build that has the version check refuses the whole file instead.
+const KIRO_CREDENTIAL_VERSION: u64 = 3;
+
 /// The `credentialVersion` a row of `provider` is written at, and the highest
 /// [`load`] accepts on one. One exhaustive `match`, so a third provider cannot be
 /// stamped by default.
@@ -68,6 +73,7 @@ pub(super) const fn credential_version_for(provider: crate::base::provider::Prov
     match provider {
         crate::base::provider::Provider::Anthropic => CREDENTIAL_VERSION,
         crate::base::provider::Provider::Codex => CODEX_CREDENTIAL_VERSION,
+        crate::base::provider::Provider::Kiro => KIRO_CREDENTIAL_VERSION,
     }
 }
 

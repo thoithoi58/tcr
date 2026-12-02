@@ -146,6 +146,10 @@ public final class LoginSession: ObservableObject {
             if let account { arguments.append(contentsOf: ["--account", account]) }
             arguments.append("--non-interactive")
             return arguments
+        case .kiroImport(let account):
+            var arguments = ["login", "--from-kiro", "--non-interactive"]
+            if let account { arguments.append(contentsOf: ["--account", account]) }
+            return arguments
         }
     }
 
@@ -363,12 +367,16 @@ public enum LoginRequest: Equatable, Sendable {
     /// `tcr login --from-codex`: the login the codex CLI holds in `home`, shared,
     /// for a new account or for the row `account` names.
     case codexImport(home: String, account: String?)
+    /// `tcr login --from-kiro`: the login kiro-cli holds, for a new account or for the row
+    /// `account` names. tcr has no Kiro sign-in of its own, so a re-login is this re-import.
+    case kiroImport(account: String?)
 
     /// The row this request repairs, `nil` for a new account.
     public var account: String? {
         switch self {
         case .claude(let account), .codex(let account): return account
         case .codexImport(_, let account): return account
+        case .kiroImport(let account): return account
         }
     }
 
@@ -377,6 +385,7 @@ public enum LoginRequest: Equatable, Sendable {
         switch self {
         case .claude: return false
         case .codex, .codexImport: return true
+        case .kiroImport: return false
         }
     }
 }
@@ -447,10 +456,10 @@ public enum LoginPhase: Equatable, Sendable {
         }
     }
 
-    /// Where Add account… opens: the chooser on evidence of codex, and otherwise
+    /// Where Add account… opens: the chooser on evidence of codex or Kiro, and otherwise
     /// the Claude sign-in, at once, exactly as it always did.
     public static func firstPhase(for presence: CodexPresence) -> LoginPhase {
-        presence.isPresent ? .choosing : .opening
+        presence.offersChooser ? .choosing : .opening
     }
 
     /// Whether the sheet offers Copy link: only for a sign-in still running whose

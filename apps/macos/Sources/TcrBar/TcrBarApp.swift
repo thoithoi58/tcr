@@ -198,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // re-reads it after showing, for the opening after that.
         Task { await shell.claudeRoute.refresh() }
         Task {
+            // Codex's scan gate; the same read resolves kiro-cli, and a Kiro row needs no scan.
             await shell.codexPresence.refresh(
                 fleetHoldsCodex: shell.poller.state.loadedFleet?.holdsCodex == true)
         }

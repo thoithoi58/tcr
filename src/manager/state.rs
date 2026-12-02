@@ -164,6 +164,24 @@ impl Manager {
         }
     }
 
+    /// Set Kiro row `idx`'s model list. Test-only: the list is read by the usage probe, which a
+    /// proxy test does not run.
+    #[cfg(test)]
+    pub(crate) fn set_kiro_models_for_test(
+        &self,
+        idx: usize,
+        models: Vec<crate::records::kiro_probe::KiroModel>,
+    ) {
+        if let Some(account) = self
+            .accounts
+            .write()
+            .expect("accounts lock poisoned")
+            .get_mut(idx)
+        {
+            account.kiro_models = models;
+        }
+    }
+
     pub fn proxy_api_key(&self) -> Option<&str> {
         self.proxy_api_key.as_deref()
     }
@@ -255,6 +273,30 @@ impl Manager {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .egress_pin_at(idx)
+    }
+
+    /// A Kiro row's profile ARN, which its requests carry in place of the client's.
+    pub fn kiro_profile_arn(&self, idx: usize) -> Option<String> {
+        self.account(idx, |a| a.kiro_profile_arn.clone()).flatten()
+    }
+
+    /// The newest model of `requested`'s family that Kiro row `idx` may call
+    /// ([`crate::records::kiro_probe::kiro_model_for`]); `None` before its list is read.
+    pub fn kiro_model_for(
+        &self,
+        idx: usize,
+        requested: &str,
+    ) -> Option<crate::records::kiro_probe::KiroModel> {
+        self.account(idx, |a| {
+            crate::records::kiro_probe::kiro_model_for(requested, &a.kiro_models).cloned()
+        })
+        .flatten()
+    }
+
+    /// Whether Kiro rows may serve Claude `/v1/messages` requests: the boot-time
+    /// `kiroServesClaude` snapshot.
+    pub const fn kiro_serves_claude(&self) -> bool {
+        self.kiro_serves_claude
     }
 
     /// The pooled `account_uuid` to inject for account `idx` (a clone — the

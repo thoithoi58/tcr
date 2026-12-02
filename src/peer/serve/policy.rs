@@ -14,13 +14,14 @@ use crate::proxy::{
 /// Reads `CLIENT_CREDENTIAL_PREFIXES` and `CLIENT_TOKEN_REFRESH_PATH` from
 /// `src/proxy/mod.rs` through `path_is_under`, and holds no list of its own.
 ///
-/// Refuses every **Codex** path too, by the one classifier the request path
-/// uses (`crate::base::provider::Provider::of_path`). Codex is not lent over the mesh
+/// Refuses every **Codex** and **Kiro** request too, by `provider`: the request's
+/// own, decided by the one classifier `handle` uses
+/// (`crate::base::provider::Provider::of_request`). Neither is lent over the mesh
 /// in this version: a lease is sized on the lender's Anthropic windows, and the
-/// lender's picker would serve the request on a Codex account no lease accounts
+/// lender's picker would serve the request on an account no lease accounts
 /// for. Both halves ask this function, so the borrower's seam builds no `Ask`
-/// for a Codex request and a lender closes on a frame that names one.
-pub fn serve_is_allowed_for_path(path: &str) -> bool {
+/// for such a request and a lender closes on a frame that names one.
+pub fn serve_is_allowed_for_path(provider: crate::base::provider::Provider, path: &str) -> bool {
     // FIRST, and before any prefix compare below can mean anything: a path the
     // upstream URL parser would read differently than these compares do. See
     // [`relay_path_is_routable`], the review's H1, and note that it is asked
@@ -29,7 +30,7 @@ pub fn serve_is_allowed_for_path(path: &str) -> bool {
     if !relay_path_is_routable(path) {
         return false;
     }
-    if !crate::base::provider::Provider::of_path(path).on_peer_mesh() {
+    if !provider.on_peer_mesh() {
         return false;
     }
     if CLIENT_CREDENTIAL_PREFIXES
@@ -63,20 +64,23 @@ pub fn serve_is_allowed_for_path(path: &str) -> bool {
 /// names the refusal, asked in that function's own order so the label names the
 /// refusal that actually fired: an unroutable path ([`relay_path_is_routable`]),
 /// refused first whatever else it is, because the upstream URL parser would read
-/// it differently than it is spelled; then a Codex path, refused because Codex is
-/// not lent over the mesh in this version; else a client-credential or
+/// it differently than it is spelled; then a Codex or Kiro request, refused because
+/// neither is lent over the mesh in this version; else a client-credential or
 /// local-control path. Both refusal sites read it, the lender's backstop in
 /// [`handle_serve_on`] and the borrower's `PeerLeaseProvider::try_serve`, so
 /// neither blames a credential for the Codex refusal or for a path the parser
 /// would have rewritten.
-pub fn refused_path_kind(path: &str) -> &'static str {
-    if !relay_path_is_routable(path) {
+pub fn refused_path_kind(provider: crate::base::provider::Provider, path: &str) -> &'static str {
+    use crate::base::provider::Provider;
+    if relay_path_is_routable(path) {
+        match provider {
+            Provider::Anthropic => "a client-credential or local-control path",
+            Provider::Codex => "a Codex path (Codex is not lent over the mesh in this version)",
+            Provider::Kiro => "a Kiro request (Kiro is not lent over the mesh in this version)",
+        }
+    } else {
         "an unroutable path (one the upstream URL parser would read differently than it is \
          spelled)"
-    } else if crate::base::provider::Provider::of_path(path).on_peer_mesh() {
-        "a client-credential or local-control path"
-    } else {
-        "a Codex path (Codex is not lent over the mesh in this version)"
     }
 }
 

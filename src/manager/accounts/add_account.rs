@@ -341,6 +341,18 @@ impl Manager {
                         // neither sits inside the two conditions above.
                         match account.provider {
                             crate::base::provider::Provider::Anthropic => {}
+                            // A Kiro re-import brings a live login, and may name a new profile,
+                            // login region or OIDC client.
+                            crate::base::provider::Provider::Kiro => {
+                                row.login_error = None;
+                                row.kiro_profile_arn.clone_from(&account.kiro_profile_arn);
+                                row.kiro_region.clone_from(&account.kiro_region);
+                                row.kiro_client_id.clone_from(&account.kiro_client_id);
+                                row.kiro_client_secret
+                                    .clone_from(&account.kiro_client_secret);
+                                row.kiro_client_secret_expires_at =
+                                    account.kiro_client_secret_expires_at;
+                            }
                             crate::base::provider::Provider::Codex => {
                                 row.login_error = None;
                                 row.codex_home.clone_from(&account.codex_home);
@@ -452,6 +464,13 @@ impl Manager {
                             // from a delete has no file entry left, so the write appends this
                             // whole `target`, and the folder reaches the file only through it.
                             codex_home: row.codex_home.clone(),
+                            // The submission's, as just copied onto the row; the durable write
+                            // takes these from here (`merge_account`'s Kiro arm).
+                            kiro_profile_arn: account.kiro_profile_arn.clone(),
+                            kiro_region: account.kiro_region.clone(),
+                            kiro_client_id: account.kiro_client_id.clone(),
+                            kiro_client_secret: account.kiro_client_secret.clone(),
+                            kiro_client_secret_expires_at: account.kiro_client_secret_expires_at,
                             extra: serde_json::Map::new(),
                         };
                         Resolution::Updated {
@@ -642,6 +661,8 @@ impl Manager {
             crate::base::provider::Provider::Codex => {
                 for_disk.extra.remove(config::CODEX_SYNC_PENDING_KEY);
             }
+            // The codex CLI sync marker is Codex's; a Kiro row's extra keys are not ours to drop.
+            crate::base::provider::Provider::Kiro => {}
         }
 
         let outcome = config::save_account(path, &for_disk);

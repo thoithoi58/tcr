@@ -9,11 +9,12 @@ import XCTest
 /// hold a Codex account.
 final class CodexPanelWiringTests: XCTestCase {
 
-    /// Every host of a card or a line hands it whether the fleet holds Codex accounts,
-    /// so each speaks `Claude account` in a mixed fleet: the kept-open card, the tall
+    /// Every host of a card or a line hands it whether the fleet holds more than one
+    /// provider, so each speaks `Claude account` in a mixed fleet, a Claude and Kiro one
+    /// included: the kept-open card, the tall
     /// card and both line views in the Accounts tab, and the floating hover card.
     func testTheProviderReachesEveryCardAndLineHost() throws {
-        let wiring = "namesProvider: fleet.holdsCodex"
+        let wiring = "namesProvider: fleet.holdsMultipleProviders"
         XCTAssertEqual(
             try occurrences(of: wiring, in: "apps/macos/Sources/TcrBar/PanelV4/AccountsTabV4.swift"),
             4,

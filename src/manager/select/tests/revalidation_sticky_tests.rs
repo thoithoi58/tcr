@@ -41,7 +41,13 @@ fn revalidation_fallback_reuses_the_episode_sticky_destination() {
     // OTHER un-held alternate — the assertion three accounts (not two)
     // makes real, per B's own fixture comment.
     let served = manager
-        .select_revalidation(&HashSet::new(), now, None, Some(key), "/v1/messages")
+        .select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            Some(key),
+            crate::base::provider::Provider::Anthropic,
+        )
         .expect("an un-held alternate serves this revalidation request");
     assert_eq!(
         served, sticky_dest,

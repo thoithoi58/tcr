@@ -259,6 +259,7 @@ fn codex_remedies_name_only_commands_that_parse() {
             login::LOGIN_FROM_CODEX_COMMAND,
             login::LOGIN_FROM_CLAUDE_CODE_COMMAND,
             login::LOGIN_CODEX_COMMAND,
+            login::LOGIN_FROM_KIRO_COMMAND,
             login::IMPORT_COMMAND,
         ]
         .map(str::to_string),

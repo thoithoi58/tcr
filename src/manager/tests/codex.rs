@@ -940,6 +940,7 @@ fn the_serving_account_is_tracked_per_provider() {
         crate::records::stats::CurrentByProvider {
             anthropic: Some(0),
             codex: Some(1),
+            kiro: None,
         }
     );
     assert_eq!(snapshot.current, Some(1));
@@ -971,6 +972,7 @@ fn the_serving_account_survives_a_deleted_row_above_it() {
         crate::records::stats::CurrentByProvider {
             anthropic: Some(0),
             codex: Some(2),
+            kiro: None,
         }
     );
 
@@ -987,6 +989,7 @@ fn the_serving_account_survives_a_deleted_row_above_it() {
         crate::records::stats::CurrentByProvider {
             anthropic: Some(0),
             codex: Some(1),
+            kiro: None,
         }
     );
     assert_eq!(without_bob.current, Some(1));
@@ -998,6 +1001,7 @@ fn the_serving_account_survives_a_deleted_row_above_it() {
         crate::records::stats::CurrentByProvider {
             anthropic: Some(0),
             codex: None,
+            kiro: None,
         }
     );
     assert_eq!(without_carol.current, None);

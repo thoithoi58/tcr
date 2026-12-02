@@ -11,6 +11,7 @@ impl Manager {
         match provider {
             crate::base::provider::Provider::Anthropic => &self.next_revalidation_at_ms,
             crate::base::provider::Provider::Codex => &self.next_codex_revalidation_at_ms,
+            crate::base::provider::Provider::Kiro => &self.next_kiro_revalidation_at_ms,
         }
     }
 
@@ -53,19 +54,21 @@ impl Manager {
     /// The winner's `last_selected_seq` is stamped and ONE `tracing::info!` names the
     /// path (pin-honor vs fallback), the account, and its utilization.
     ///
-    /// `path` is the request's query-stripped path, the argument [`Self::select`]
-    /// takes, and for the same reason: its provider decides which accounts this
+    /// `provider` is the request's own, the one `handle` decided and
+    /// [`Self::select_with_group`] takes, and for the same reason: it decides which accounts this
     /// serve may land on, ahead of every other gate. A mixed fleet whose Anthropic
     /// half reads over the threshold has its idle accounts on the OTHER provider,
     /// and the least-utilized pick below would otherwise reach for exactly those.
-    pub fn select_revalidation(
+    pub fn select_revalidation<'a>(
         &self,
         tried: &HashSet<usize>,
         now: OffsetDateTime,
         model: Option<&str>,
         affinity: Option<u64>,
-        path: &str,
+        provider_ask: impl Into<crate::base::provider::ProviderAsk<'a>>,
     ) -> Option<usize> {
+        let provider_ask = provider_ask.into();
+        let provider = provider_ask.provider;
         // Live-reload group membership/settings — same call `select_with_group`
         // makes, so a session revalidated through THIS path also sees a just-
         // reserved group and re-keys (bridge's pin-reclaim-via-reload case).
@@ -79,8 +82,7 @@ impl Manager {
 
         let groups = self.groups();
         let now_ms = odt_to_ms(now);
-        // Derived exactly as `select_with_group` derives them.
-        let provider = crate::base::provider::Provider::of_path(path);
+        // Derived exactly as `select_with_group` derives them, from the caller's provider.
         let filtered_tried = self.exclude_unsupported_codex_exits(tried, provider);
         let tried = filtered_tried.as_ref();
         // The Fable weekly bucket is an Anthropic fact; a Codex request never consults it.
@@ -104,7 +106,7 @@ impl Manager {
             now,
             now_ms,
             is_fable,
-            provider,
+            provider_ask,
             group: None,
             groups: &groups,
             // A locked provider never reaches this fallback: the proxy answers it first.
@@ -164,7 +166,23 @@ impl Manager {
                 // the opposite decision on the identical fact and documents why
                 // (see its affinity fast-path); the two now agree.
                 if accounts.get(idx).is_some_and(|a| {
-                    Self::account_hard_ok(a, now_ms, None, &groups.reserved, &groups.parked, warm)
+                    // A pin on an account that cannot answer this conversation at all (the
+                    // other provider) is a divert, as in `select_with_group`; one whose model
+                    // is too small for it is gone for it and re-keys.
+                    let ask = if Self::serves(a, &provider_ask.any_size()) {
+                        provider_ask
+                    } else {
+                        a.provider.into()
+                    };
+                    Self::account_hard_ok(
+                        a,
+                        &ask,
+                        now_ms,
+                        None,
+                        &groups.reserved,
+                        &groups.parked,
+                        warm,
+                    )
                 }) {
                     keep_pin = Some(idx);
                     pin_until_ms = accounts

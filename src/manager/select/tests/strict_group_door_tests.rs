@@ -56,9 +56,11 @@ fn a_hard_account_lock_is_refused_outside_a_strict_group() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("work"),
+            None,
+            Some("work")
         ),
         None,
         "the locked account is in `home`, so a STRICT ask for `work` has no \
@@ -73,9 +75,11 @@ fn a_hard_account_lock_is_refused_outside_a_strict_group() {
             now,
             None,
             None,
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
             None,
-            Some("home"),
+            None,
+            Some("home")
         ),
         Some(locked),
         "a strict ask the lock SATISFIES is still served on the lock"
@@ -151,7 +155,9 @@ fn a_sticky_divert_destination_is_refused_outside_a_strict_group() {
         now,
         None,
         Some(key),
+        crate::base::provider::Provider::Anthropic,
         "/v1/messages",
+        None,
         None,
         Some(&pin_group),
     );
@@ -251,7 +257,9 @@ fn a_migration_target_is_refused_outside_a_strict_group() {
             now,
             None,
             Some(10),
+            crate::base::provider::Provider::Anthropic,
             "/v1/messages",
+            None,
             None,
             Some("shared"),
         )
@@ -333,7 +341,9 @@ fn control_preferred_overlay_is_refused_outside_a_strict_group() {
             now,
             None,
             None, // unpinned, the overlay only ever runs on a fresh session
+            crate::base::provider::Provider::Anthropic,
             "/v1/organizations",
+            None,
             None,
             Some("shared"),
         )
@@ -409,7 +419,9 @@ fn noise_connection_affinity_overlay_is_refused_outside_a_strict_group() {
             now,
             None,
             None, // unpinned, this overlay is also gated on `keep_pin.is_none()`
+            crate::base::provider::Provider::Anthropic,
             "/mcp-registry/v1/list",
+            None,
             Some(strict_conn_key),
             Some("shared"),
         )

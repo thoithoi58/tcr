@@ -544,6 +544,8 @@ pub fn lent_to(
                 match provider {
                     crate::base::provider::Provider::Anthropic => {}
                     crate::base::provider::Provider::Codex => continue,
+                    // Kiro is off the peer mesh too (`Provider::on_peer_mesh`).
+                    crate::base::provider::Provider::Kiro => continue,
                 }
                 // The sanitized label decides membership, the name is the key.
                 // See this function's doc. `unwrap_or_default` gives the

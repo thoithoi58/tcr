@@ -394,6 +394,7 @@ fn misstored_provider_refusal(
     let noun = |provider: crate::base::provider::Provider| match provider {
         crate::base::provider::Provider::Anthropic => "Claude",
         crate::base::provider::Provider::Codex => "Codex",
+        crate::base::provider::Provider::Kiro => "Kiro",
     };
     let said = match applied.provider {
         Some(stored) => format!("stored '{}' as a {} account", applied.name, noun(stored)),
@@ -402,10 +403,15 @@ fn misstored_provider_refusal(
             applied.name
         ),
     };
+    let relogin = match wanted {
+        crate::base::provider::Provider::Anthropic => "tcr login",
+        crate::base::provider::Provider::Codex => "codex login",
+        crate::base::provider::Provider::Kiro => "kiro-cli login",
+    };
     format!(
         "the proxy on :{port} {said}, not as a {} account. That row is now live, and on disk, as \
          a Claude account, and its token may already have reached Anthropic: run `tcr remove \
-         '{}'` now, then `codex login` again.",
+         '{}'` now, then `{relogin}` again.",
         noun(wanted),
         applied.name
     )

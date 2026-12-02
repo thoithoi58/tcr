@@ -149,6 +149,12 @@ pub struct Ask<'a> {
 }
 
 impl Ask<'_> {
+    /// The request's provider, decided as `handle` decides it, from the path and the
+    /// (credential-free) headers this ask carries.
+    pub fn provider(&self) -> crate::base::provider::Provider {
+        crate::base::provider::Provider::of_request(self.path, &self.headers)
+    }
+
     /// A client's request headers as an [`Ask`] may hold them: every credential
     /// removed.
     ///

@@ -764,3 +764,41 @@ fn add_or_update_account_with_a_bare_name_matches_only_that_exact_name() {
 
     std::fs::remove_file(&path).ok();
 }
+
+/// The proxy reads a Kiro row's profile ARN and login region from the in-memory row, so a live
+/// add carries them there (`AccountRuntime::from_config`), and a re-import that matches an
+/// existing row by identity fills them in on that row too, not only on disk.
+#[test]
+fn kiro_live_add_and_reimport_carry_the_profile_into_the_runtime_row() {
+    const ARN: &str = "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE";
+    let kiro = |name: &str, arn: Option<&str>, region: Option<&str>| Account {
+        provider: crate::base::provider::Provider::Kiro,
+        account_uuid: Some(ARN.to_string()),
+        kiro_profile_arn: arn.map(str::to_string),
+        kiro_region: region.map(str::to_string),
+        access_token: "kiro-access-1".to_string(),
+        ..account(name, 0)
+    };
+    let (manager, path) = build_manager_with_disk(
+        config_with(vec![kiro("kiro-ROFILE", None, None)]),
+        "kiro-runtime-profile",
+    );
+    assert_eq!(manager.kiro_profile_arn(0), None);
+
+    assert_it_updates_the_first_row(&manager, kiro("kiro-ROFILE", Some(ARN), Some("eu-west-1")));
+    assert_eq!(manager.kiro_profile_arn(0).as_deref(), Some(ARN));
+    assert_eq!(
+        manager.accounts.read().unwrap()[0].kiro_region.as_deref(),
+        Some("eu-west-1")
+    );
+
+    let other = "arn:aws:codewhisperer:eu-central-1:111111111111:profile/OTHERPROF";
+    let added = manager.add_or_update_account(Account {
+        account_uuid: Some(other.to_string()),
+        ..kiro("kiro-HERPROF", Some(other), None)
+    });
+    std::assert_matches!(added, AddAccountOutcome::Added { idx: 1, .. });
+    assert_eq!(manager.kiro_profile_arn(1).as_deref(), Some(other));
+
+    std::fs::remove_file(&path).ok();
+}

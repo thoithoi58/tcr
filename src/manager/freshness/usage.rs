@@ -157,6 +157,7 @@ impl Manager {
                         crate::base::provider::Provider::Anthropic => {
                             account.quota.update_from_headers_at(headers, now)
                         }
+                        crate::base::provider::Provider::Kiro => false,
                         crate::base::provider::Provider::Codex => account
                             .quota
                             .update_from_codex_refusal_at(headers, status, refusal, now),
@@ -534,6 +535,8 @@ impl Manager {
                 Some(account) => {
                     let was_codex_refused = match account.provider {
                         crate::base::provider::Provider::Anthropic => false,
+                        // Codex-only: ChatGPT's `rejected` status.
+                        crate::base::provider::Provider::Kiro => false,
                         crate::base::provider::Provider::Codex => {
                             account.quota.status.as_deref() == Some("rejected")
                         }
@@ -687,6 +690,37 @@ impl Manager {
             account.rate_limited_until_ms =
                 Some(odt_to_ms(now).saturating_add(hold.saturating_mul(1000)));
             account.hold_cause = HoldCause::RateLimit;
+        }
+    }
+
+    /// A Kiro 402 (out of credits): hold account `idx` until its credit window resets, when the
+    /// last probe reported a reset still ahead, else for [`KIRO_UNKNOWN_RESET_HOLD_SECONDS`],
+    /// after which the probe on its cadence reads the account again. Unclamped, unlike
+    /// [`Self::mark_rate_limited`]: credits come back at the monthly reset, not on a timer.
+    pub fn mark_kiro_out_of_credits(&self, idx: usize) {
+        self.mark_kiro_out_of_credits_at(idx, OffsetDateTime::now_utc());
+    }
+
+    /// [`Self::mark_kiro_out_of_credits`] on the caller's clock.
+    pub fn mark_kiro_out_of_credits_at(&self, idx: usize, now: OffsetDateTime) {
+        let mut accounts = self
+            .accounts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(account) = accounts.get_mut(idx) {
+            let until = account
+                .quota
+                .seven_day
+                .and_then(|window| window.reset)
+                .filter(|reset| *reset > now)
+                .map_or_else(
+                    || odt_to_ms(now) + KIRO_UNKNOWN_RESET_HOLD_SECONDS * 1000,
+                    odt_to_ms,
+                );
+            account.status = AccountStatus::Throttled;
+            account.rate_limited_until_ms = Some(until);
+            account.hold_cause = HoldCause::RateLimit;
+            tracing::info!(account = %account.name, until_ms = until, "Kiro account out of credits; held");
         }
     }
 

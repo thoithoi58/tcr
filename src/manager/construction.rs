@@ -30,6 +30,8 @@ impl Manager {
     ) -> Arc<Self> {
         let upstream = config.upstream.clone();
         let codex_upstream = config.codex_upstream.clone();
+        let kiro_upstream = config.kiro_upstream.clone();
+        let kiro_serves_claude = config.kiro_serves_claude;
         let proxy_api_key = config.proxy.api_key.clone();
         let request_key = config
             .proxy
@@ -115,6 +117,13 @@ impl Manager {
                     );
                     false
                 }
+                crate::base::provider::Provider::Kiro => {
+                    tracing::warn!(
+                        account = %account.name,
+                        "controlAccount names a Kiro account; {KIRO_HAS_NO_CONTROL_ACCOUNT}, ignoring it"
+                    );
+                    false
+                }
             })
         });
 
@@ -145,6 +154,8 @@ impl Manager {
             wake: crate::clients::wake::WakeDetector::new(),
             upstream,
             codex_upstream,
+            kiro_upstream,
+            kiro_serves_claude,
             proxy_api_key,
             request_key,
             unkeyed: crate::request_key::UnkeyedCounters::default(),
@@ -153,6 +164,7 @@ impl Manager {
             groups: RwLock::new(groups),
             mitm: std::sync::OnceLock::new(),
             fan: std::sync::OnceLock::new(),
+            incident_log: std::sync::OnceLock::new(),
             codex_refused: Mutex::new(CodexRefusals::default()),
             codex_unpooled: Mutex::new(MinuteRing::default()),
             groups_reload_mtime: Mutex::new(None),
@@ -180,6 +192,7 @@ impl Manager {
             session_seq: AtomicU64::new(1),
             next_revalidation_at_ms: std::sync::atomic::AtomicI64::new(0),
             next_codex_revalidation_at_ms: std::sync::atomic::AtomicI64::new(0),
+            next_kiro_revalidation_at_ms: std::sync::atomic::AtomicI64::new(0),
             conn_affinity: Mutex::new(CappedMap::new(select::CONN_AFFINITY_CAP, |&(_, touch)| {
                 touch
             })),
@@ -210,7 +223,9 @@ impl Manager {
     /// Convenience constructor for the real binary (live OAuth refresher + live
     /// usage prober).
     pub fn with_live_refresher(config: Config, config_path: Option<PathBuf>) -> Arc<Self> {
-        let prober = LiveUsageProber::new().with_codex_base(config.codex_upstream.clone());
+        let prober = LiveUsageProber::new()
+            .with_codex_base(config.codex_upstream.clone())
+            .with_kiro_base(config.kiro_upstream.clone());
         Self::new(
             config,
             Arc::new(LiveRefresher::new()),

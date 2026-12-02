@@ -61,6 +61,11 @@ impl Account {
             egress: Egress::Local,
             egress_strict: false,
             codex_home: None,
+            kiro_profile_arn: None,
+            kiro_region: None,
+            kiro_client_id: None,
+            kiro_client_secret: None,
+            kiro_client_secret_expires_at: None,
             extra: serde_json::Map::new(),
         }
     }
@@ -77,6 +82,8 @@ impl Config {
             proxy: ProxyConfig::default(),
             upstream: "https://api.anthropic.com".to_string(),
             codex_upstream: default_codex_upstream(),
+            kiro_upstream: None,
+            kiro_serves_claude: false,
             switch_threshold: 0.90,
             fable_weekly_threshold: None,
             pacing: PacingConfig::default(),

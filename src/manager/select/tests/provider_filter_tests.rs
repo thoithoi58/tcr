@@ -61,7 +61,7 @@ fn a_loaded_strict_codex_peer_exit_is_skipped_by_every_selection_path() {
             "pool" | "locked" => manager.select(&HashSet::new(), now, None, None, CODEX_PATH, None),
             "affinity" => manager.select(&HashSet::new(), now, None, Some(77), CODEX_PATH, None),
             "revalidation" => {
-                manager.select_revalidation(&HashSet::new(), now, None, Some(77), CODEX_PATH)
+                manager.select_revalidation(&HashSet::new(), now, None, Some(77), Provider::Codex)
             }
             "bound" => manager.select_bound(
                 0,
@@ -108,6 +108,7 @@ fn supported_peer_exit_settings_keep_their_selection_behavior() {
         let path = match provider {
             Provider::Anthropic => ANTHROPIC_PATH,
             Provider::Codex => CODEX_PATH,
+            Provider::Kiro => "/",
         };
         assert_eq!(
             manager.select(
@@ -145,14 +146,17 @@ fn set_window(
 #[test]
 fn classify_request_treats_the_codex_responses_path_as_inference() {
     assert_eq!(
-        classify_request("/backend-api/codex/responses"),
+        classify_request(Provider::Codex, "/backend-api/codex/responses", None),
         RequestClass::Inference
     );
-    assert_eq!(classify_request("/v1/messages"), RequestClass::Inference);
+    assert_eq!(
+        classify_request(Provider::Anthropic, "/v1/messages", None),
+        RequestClass::Inference
+    );
     // Every other Codex path is relayed by the proxy before classification matters; it must at
     // least not be mistaken for inference.
     assert_ne!(
-        classify_request("/backend-api/wham/usage"),
+        classify_request(Provider::Codex, "/backend-api/wham/usage", None),
         RequestClass::Inference
     );
 }
@@ -183,7 +187,7 @@ fn eligible_refuses_an_account_of_the_other_provider() {
             now,
             now_ms,
             false,
-            Provider::Anthropic,
+            &Provider::Anthropic.into(),
             None,
             None,
             &empty,
@@ -201,7 +205,7 @@ fn eligible_refuses_an_account_of_the_other_provider() {
             now,
             now_ms,
             false,
-            Provider::Codex,
+            &Provider::Codex.into(),
             None,
             None,
             &empty,
@@ -218,7 +222,7 @@ fn eligible_refuses_an_account_of_the_other_provider() {
         now,
         now_ms,
         false,
-        Provider::Codex,
+        &Provider::Codex.into(),
         None,
         None,
         &empty,
@@ -484,6 +488,7 @@ async fn provider_isolation_fleet_throttle_does_not_pace_the_other_upstream() {
         let first_idx = match first {
             Provider::Anthropic => 0,
             Provider::Codex => 1,
+            Provider::Kiro => 2,
         };
         let (second_idx, paths) = send_on_one_provider_then_the_other(
             &manager,
@@ -685,12 +690,24 @@ fn codex_and_claude_revalidation_valves_are_independent() {
                 None
             );
             assert_eq!(
-                manager.select_revalidation(&HashSet::new(), now, None, None, path),
+                manager.select_revalidation(
+                    &HashSet::new(),
+                    now,
+                    None,
+                    None,
+                    Provider::of_path(path)
+                ),
                 Some(index),
                 "one provider must not spend the other's revalidation valve"
             );
             assert_eq!(
-                manager.select_revalidation(&HashSet::new(), now, None, None, path),
+                manager.select_revalidation(
+                    &HashSet::new(),
+                    now,
+                    None,
+                    None,
+                    Provider::of_path(path)
+                ),
                 None,
                 "same-provider bursts remain bounded"
             );
@@ -712,7 +729,7 @@ fn revalidation_never_serves_the_other_provider() {
         "precondition: the Anthropic pool reads exhausted to the normal pick"
     );
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, ANTHROPIC_PATH),
+        manager.select_revalidation(&HashSet::new(), now, None, None, Provider::Anthropic),
         Some(0),
         "revalidation serves the over-threshold Anthropic account, never the idle Codex one"
     );
@@ -741,7 +758,7 @@ fn revalidation_diverts_a_pin_on_the_other_providers_account_and_keeps_it() {
     // between the pin and the pin-honor serve.
     pin(&manager, 7, 0, odt_to_ms(now));
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, Some(7), ANTHROPIC_PATH),
+        manager.select_revalidation(&HashSet::new(), now, None, Some(7), Provider::Anthropic),
         Some(1),
         "the Anthropic request is revalidated onto the Anthropic account"
     );
@@ -786,8 +803,26 @@ fn a_codex_request_never_consults_the_fable_weekly_bucket() {
     let manager = live_manager(config_with(vec![codex("alice@example.com")]));
     set_window(&manager, 0, |q| &mut q.seven_day_oi, 1.0);
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, Some("gpt-6-fable"), None, CODEX_PATH),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            Some("gpt-6-fable"),
+            None,
+            Provider::Codex
+        ),
         Some(0),
         "select_revalidation must not gate a Codex request on the Fable bucket"
     );
+}
+
+/// A Kiro row is never a Codex candidate: with only one in the pool a Codex request must reach
+/// the "no usable Codex account" refusal, not wait on a Kiro row, and the pool is not "refused".
+#[test]
+fn a_kiro_row_alone_is_no_codex_candidate() {
+    let manager = live_manager(config_with(vec![Account {
+        provider: Provider::Kiro,
+        ..account("alice@example.com")
+    }]));
+    assert!(!manager.codex_account_can_serve_eventually(None));
+    assert!(!manager.codex_pool_is_refused(OffsetDateTime::now_utc(), None, None));
 }

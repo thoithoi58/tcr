@@ -58,6 +58,21 @@ pub fn provider_guard(row: &Account, verb: ClaudeOnlyVerb) -> Result<(), String>
                  account can be lent. Nothing was changed."
             ),
         }),
+        // Kiro is off the peer mesh (`Provider::on_peer_mesh`) and mints nothing.
+        Provider::Kiro => Err(match verb {
+            ClaudeOnlyVerb::Mint => format!(
+                "'{name}' is a Kiro account, and only a Claude account can mint a long-lived \
+                 token. Nothing was changed."
+            ),
+            ClaudeOnlyVerb::ExitFromPeer => format!(
+                "'{name}' is a Kiro account, and a Kiro request always leaves from this Mac, \
+                 so it cannot exit from another Mac. Nothing was changed."
+            ),
+            ClaudeOnlyVerb::Lend => format!(
+                "'{name}' is a Kiro account, and Kiro accounts stay on this Mac: only a Claude \
+                 account can be lent. Nothing was changed."
+            ),
+        }),
     }
 }
 
@@ -157,6 +172,16 @@ pub fn codex_group_add_warning(name: &str, group: &str) -> String {
     )
 }
 
+/// [`codex_group_add_warning`] for a Kiro account. Kiro selection does not read a group, so
+/// the label parks the account and never routes to it.
+pub fn kiro_group_add_warning(name: &str, group: &str) -> String {
+    format!(
+        "warning: '{name}' is a Kiro account. A Kiro session cannot ask for a group, so \
+         '{group}' labels it and can park it, but never routes to it; while '{group}' is \
+         reserved, it serves nothing."
+    )
+}
+
 /// The reason column of `tcr mint --group`'s `REFUSED` line for a Codex member, which the
 /// group mint skips without opening a URL.
 pub const MINT_SKIP_REASON: &str = "Codex account (tcr mint is Claude-only)";
@@ -195,6 +220,25 @@ mod tests {
             provider_guard(&bob, ClaudeOnlyVerb::Lend),
             Err("'bob@example.com/codex' is a Codex account, and Codex accounts stay on this Mac: only a Claude account can be lent. Nothing was changed.".to_string())
         );
+    }
+
+    /// A Kiro row is refused by the same verbs, in its own words: never called a Codex account.
+    #[test]
+    fn a_kiro_row_is_refused_as_a_kiro_account() {
+        let kiro = row("alice@example.com/kiro", Some("kiro"));
+        for verb in [
+            ClaudeOnlyVerb::Mint,
+            ClaudeOnlyVerb::ExitFromPeer,
+            ClaudeOnlyVerb::Lend,
+        ] {
+            let refusal = provider_guard(&kiro, verb).expect_err("a Kiro row is refused");
+            assert!(
+                refusal.starts_with("'alice@example.com/kiro' is a Kiro account")
+                    && !refusal.contains("Codex")
+                    && refusal.ends_with("Nothing was changed."),
+                "{verb:?}: {refusal}"
+            );
+        }
     }
 
     /// A Claude row, which is every row of a fleet that never held a Codex account, is never

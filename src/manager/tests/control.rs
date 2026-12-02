@@ -900,3 +900,24 @@ fn set_control_by_query_no_match_and_ambiguous() {
         "an ambiguous query must not set anything"
     );
 }
+
+/// The live `tcr control` refuses a Kiro row as a Kiro account, as the offline path does.
+#[test]
+fn set_control_by_query_refuses_a_kiro_account() {
+    let kiro = Account {
+        provider: crate::base::provider::Provider::Kiro,
+        ..account("alice@example.com/kiro", 0)
+    };
+    let manager = manager_of(vec![account("alice@example.com", 0), kiro]);
+    assert_eq!(
+        manager.set_control_by_query(Some("alice@example.com/kiro")),
+        SetControlOutcome::KiroAccount("alice@example.com/kiro".to_string())
+    );
+    assert_eq!(manager.control(), None, "nothing is set");
+    let refusal = kiro_control_refusal("alice@example.com/kiro");
+    assert!(
+        refusal.starts_with("'alice@example.com/kiro' is a Kiro account")
+            && !refusal.contains("Codex"),
+        "{refusal}"
+    );
+}

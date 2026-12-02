@@ -60,7 +60,10 @@ async fn post_add_account_with_providers_reads_them_off_a_stamped_answer_only() 
         Err(LiveControlError::Rejected(_)),
         "the blank probe is still the route's own stamped 400"
     );
-    assert_eq!(providers, vec![Provider::Anthropic, Provider::Codex]);
+    assert_eq!(
+        providers,
+        vec![Provider::Anthropic, Provider::Codex, Provider::Kiro]
+    );
 
     let (listener, port) = crate::test_support::loopback::listener().await;
     tokio::spawn(async move {

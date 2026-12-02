@@ -257,7 +257,7 @@ struct AccountsTabV4<Menu: View, Actions: View>: View {
                 row: row, shape: grouped ? .compact : .full, now: now,
                 snapshotMode: snapshotMode,
                 lit: litAccount == row.account.id,
-                namesProvider: fleet.holdsCodex,
+                namesProvider: fleet.holdsMultipleProviders,
                 reset: reset(row.account)
             ) {
                 actions(row.account)
@@ -297,7 +297,7 @@ struct AccountsTabV4<Menu: View, Actions: View>: View {
                     AccountLineRow(
                         account: row.account, now: now, isControl: row.isControl,
                         snapshotMode: snapshotMode, nameWidth: nameWidth,
-                        namesProvider: fleet.holdsCodex,
+                        namesProvider: fleet.holdsMultipleProviders,
                         labelWidth: fit.labelWidth, barWidth: fit.barWidth
                     ) { menu(row.account) }
                     RowNotices(notices: notices(row.account))
@@ -310,7 +310,7 @@ struct AccountsTabV4<Menu: View, Actions: View>: View {
                     WaitingLineRow(
                         account: row.account, band: row.band, now: now,
                         isControl: row.isControl, snapshotMode: snapshotMode,
-                        namesProvider: fleet.holdsCodex
+                        namesProvider: fleet.holdsMultipleProviders
                     ) { menu(row.account) }
                     RowNotices(notices: notices(row.account))
                 }
@@ -397,7 +397,7 @@ struct AccountsTabV4<Menu: View, Actions: View>: View {
     private func card(_ row: FleetSectionRow, shape: AccountCard<Actions>.Shape) -> some View {
         AccountCard(
             account: row.account, shape: shape, now: now, isControl: row.isControl,
-            namesProvider: fleet.holdsCodex,
+            namesProvider: fleet.holdsMultipleProviders,
             // Looked up through ``PeerLease/leases(forAccountLabel:in:)``, not
             // with a subscript: the CLI masks any label its sanitizer refuses,
             // so an email-labelled account arrives under one shared `[masked]`

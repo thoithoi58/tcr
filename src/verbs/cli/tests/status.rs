@@ -133,8 +133,14 @@ async fn status_check_counts_an_enabled_codex_rows_failed_probe() {
                         extra_usage_usd: None,
                         codex: None,
                         claude_resets: None,
+                        kiro: None,
                     }),
                     Provider::Codex => Err(crate::records::probe::ProbeError {
+                        status: Some(401),
+                        message: "HTTP 401: token rejected".to_string(),
+                        retry_after_secs: None,
+                    }),
+                    Provider::Kiro => Err(crate::records::probe::ProbeError {
                         status: Some(401),
                         message: "HTTP 401: token rejected".to_string(),
                         retry_after_secs: None,
@@ -512,8 +518,9 @@ fn route_and_traffic_ride_only_codex_rows() {
         traffic.as_ref(),
     ));
     let rows: Vec<serde_json::Value> = serde_json::from_str(&rendered).expect("an array");
-    assert_eq!(rows.len(), 5);
-    let mut anthropic = 0;
+    assert_eq!(rows.len(), 7);
+    // Every other row, the Kiro ones included, carries neither.
+    let mut others = 0;
     for row in &rows {
         if row["name"] == "bob@example.com/codex" {
             assert_eq!(
@@ -525,12 +532,12 @@ fn route_and_traffic_ride_only_codex_rows() {
                 serde_json::to_value(&traffic).expect("the traffic")
             );
         } else {
-            anthropic += 1;
+            others += 1;
             assert!(row.get("codexRoute").is_none(), "{row}");
             assert!(row.get("codexTraffic").is_none(), "{row}");
         }
     }
-    assert_eq!(anthropic, 4);
+    assert_eq!(others, 6);
 }
 
 /// A Claude row's banked resets on `tcr status`: per kind with the earliest use-by,
@@ -765,4 +772,63 @@ fn status_prints_one_relogin_hint_per_signed_out_codex_row() {
                  ivy@example.com/codex",
         ]
     );
+}
+
+/// A Kiro row for the status wire tests: its credit meter, when it has one, rides the weekly
+/// slot as `quotaWindows: ["sevenDay"]` and a 30-day `sevenDayWindowMinutes`.
+fn kiro_row(name: &str, metered: bool) -> AccountSnapshot {
+    let mut row = canonical_codex_row(name, 0, "pro", "55555555-5555-4555-8555-555555555555");
+    row.provider = Provider::Kiro;
+    row.seven_day = metered.then_some(0.25);
+    row.codex = CodexFacts {
+        quota_windows: Some(if metered {
+            vec!["sevenDay".to_string()]
+        } else {
+            Vec::new()
+        }),
+        seven_day_window_minutes: metered.then_some(43_200),
+        ..Default::default()
+    };
+    row
+}
+
+#[test]
+fn status_json_writes_kiro_provider_and_meter() {
+    let snapshot = snapshot_of(vec![kiro_row("alice@example.com/kiro", true)]);
+    let json = status_json(&snapshot, &[0.95], StatusSource::Live);
+    let row = status_row(&json, "alice@example.com/kiro");
+    assert_eq!(row["provider"], "kiro", "{row}");
+    assert_eq!(
+        row["quotaWindows"],
+        serde_json::json!(["sevenDay"]),
+        "{row}"
+    );
+    assert_eq!(row["sevenDayWindowMinutes"], 43_200, "{row}");
+    assert!(
+        row.get("codexRoute").is_none(),
+        "Kiro has no Codex route: {row}"
+    );
+}
+
+#[test]
+fn status_json_kiro_without_meter_has_empty_quota_windows() {
+    let snapshot = snapshot_of(vec![kiro_row("alice@example.com/kiro", false)]);
+    let json = status_json(&snapshot, &[0.95], StatusSource::Live);
+    let row = status_row(&json, "alice@example.com/kiro");
+    assert_eq!(row["provider"], "kiro", "{row}");
+    assert_eq!(row["quotaWindows"], serde_json::json!([]), "{row}");
+    assert!(row.get("sevenDayWindowMinutes").is_none(), "{row}");
+}
+
+#[test]
+fn v1_quota_payload_drops_kiro_rows() {
+    let (mut snapshot, _) = status_contract_snapshot();
+    let claude = snapshot.accounts[0].name.clone();
+    snapshot
+        .accounts
+        .push(kiro_row("alice@example.com/kiro", true));
+    let payload = crate::status::QuotaPayload::from_snapshot(&snapshot);
+    let names: Vec<&str> = payload.accounts.iter().map(|a| a.name.as_str()).collect();
+    assert!(names.contains(&claude.as_str()), "{names:?}");
+    assert!(!names.contains(&"alice@example.com/kiro"), "{names:?}");
 }

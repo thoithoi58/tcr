@@ -214,7 +214,10 @@ pub(super) fn init_tracing(headless: bool) -> Option<tcr::stores::file_log::File
             let (queue, file_log) = tcr::stores::file_log::start(file);
             // Before the subscriber exists, so no line is ever queued that a
             // panic would leave behind.
-            tcr::stores::file_log::install_panic_flush(file_log.flusher());
+            tcr::stores::file_log::install_panic_flush(
+                file_log.flusher(),
+                Some(tcr::base::paths::cache_dir().incidents_file()),
+            );
             (Some(queue), Some(file_log))
         }
         Err(err) => {

@@ -420,6 +420,21 @@ pub struct Account {
     /// the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_home: Option<String>,
+    /// A Kiro row's `CodeWhisperer` profile ARN (`tcr login --from-kiro`); its 4th `:` field is the
+    /// region the Kiro hosts are in. Also the row's `accountUuid`, its identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_profile_arn: Option<String>,
+    /// A Kiro row's login (OIDC) region, which token refresh goes to; not the profile's region.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_region: Option<String>,
+    /// A Kiro row's OIDC client registration, which token refresh presents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_client_secret: Option<String>,
+    /// Epoch milliseconds at which [`Self::kiro_client_secret`] expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_client_secret_expires_at: Option<i64>,
     /// Any per-account keys we do not model (e.g. `models`, `upstream`, `sx`).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -460,6 +475,11 @@ impl Account {
             egress: Egress::Local,
             egress_strict: false,
             codex_home: None,
+            kiro_profile_arn: None,
+            kiro_region: None,
+            kiro_client_id: None,
+            kiro_client_secret: None,
+            kiro_client_secret_expires_at: None,
             extra: Map::new(),
         }
     }
@@ -470,6 +490,10 @@ impl Account {
         match self.provider {
             crate::base::provider::Provider::Anthropic => false,
             crate::base::provider::Provider::Codex => {
+                self.egress_strict && self.egress.peer().is_some()
+            }
+            // Kiro is off the peer mesh too, so a strict peer exit is just as unhonourable.
+            crate::base::provider::Provider::Kiro => {
                 self.egress_strict && self.egress.peer().is_some()
             }
         }
@@ -952,6 +976,14 @@ pub struct Config {
         skip_serializing_if = "is_default_codex_upstream"
     )]
     pub codex_upstream: String,
+    /// One origin every Kiro call goes to instead of its per-region host (`kiro_host`). Tests
+    /// only: it points the Kiro hosts at a stub. Absent means the real hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_upstream: Option<String>,
+    /// Whether a Kiro row may serve a Claude `/v1/messages` request, converted to Kiro's chat
+    /// call. Off by default; boot-time.
+    #[serde(default)]
+    pub kiro_serves_claude: bool,
     #[serde(default = "default_switch_threshold")]
     pub switch_threshold: f64,
     /// Override for the Fable weekly bucket (`7d_oi`) alone. `None` (absent from

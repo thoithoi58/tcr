@@ -900,7 +900,8 @@ pub struct AccountStatusRow {
     // decodes with every one unknown.
     /// Which usage windows the plan reported, from `"fiveHour"` and `"sevenDay"`, in that
     /// order. Absent: unknown, so a panel draws both rows. `[]`: the plan reported no
-    /// window at all, which is a fact, not a gap.
+    /// window at all, which is a fact, not a gap. A Kiro row's one monthly credit meter rides
+    /// the `"sevenDay"` slot; a Kiro login without a meter reports `[]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_windows: Option<Vec<String>>,
     /// The length, in minutes, the 5-hour slot's window reported. Absent when no length
@@ -908,7 +909,7 @@ pub struct AccountStatusRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub five_hour_window_minutes: Option<u32>,
     /// The length, in minutes, the weekly slot's window reported. Absent when no length
-    /// was reported; the label is then `7d`.
+    /// was reported; the label is then `7d`. A Kiro row always reports 43200 (30 days).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seven_day_window_minutes: Option<u32>,
     /// Why ChatGPT refused this account, verbatim: `rate_limit_reached`, or a credits or

@@ -66,6 +66,8 @@ use crate::request_key::{ProxySecrets, key_matches};
 use crate::stores::bound_tokens::BoundTokenKind;
 
 mod client_error;
+mod kiro;
+mod kiro_bridge;
 mod ladder;
 pub mod live_client;
 pub mod mitm;
@@ -87,6 +89,8 @@ const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// well under 1 KiB) with room to spare, small enough that a log line never
 /// carries an upstream's full multi-KiB HTML error page.
 const ERROR_BODY_LOG_CAP: usize = 2 * 1024;
+/// Cap on Kiro's error body copied into a `kiro_bridge_400` incident record.
+const INCIDENT_BODY_CAP: usize = 4 * 1024;
 /// Most bytes of an upstream `429` body read just to log it. A 429 is always
 /// discarded after logging (every path out of its arm rotates or retries), so
 /// this only has to hold Anthropic's small JSON envelope; a larger body is not
@@ -848,6 +852,7 @@ fn stable_session_key(
     body: &crate::records::request_body::RequestBody,
     secrets: ProxySecrets<'_>,
     method: &Method,
+    provider: Provider,
     path: &str,
     client_is_loopback: bool,
 ) -> Option<(u64, SessionKind)> {
@@ -860,10 +865,16 @@ fn stable_session_key(
     // already discards the shared proxy secret; any other key names at best one client, never
     // one conversation, and one key shared by N sessions must not collapse them onto one
     // account, the same reason `metadata.user_id` outranks it on loopback.
-    match Provider::of_path(path) {
+    match provider {
         Provider::Codex => {
             if let Some(sid) = codex_session_id(headers) {
                 return Some((stable_hash("sid:", sid), SessionKind::Stable));
+            }
+        }
+        // Tier 0 (Kiro): the chat body's conversation id; a control call has none and falls through.
+        Provider::Kiro => {
+            if let Some(id) = kiro::kiro_conversation_id(body) {
+                return Some((stable_hash("kcid:", id), SessionKind::Stable));
             }
         }
         Provider::Anthropic => {}
@@ -1414,6 +1425,7 @@ fn host_path_disagreement(host: &str, path: &str, path_provider: Provider) -> St
         match provider {
             Provider::Anthropic => "an Anthropic",
             Provider::Codex => "a Codex",
+            Provider::Kiro => "a Kiro",
         }
     }
     match intercepted_host_provider(host) {
@@ -1516,15 +1528,28 @@ fn is_cross_site_request(headers: &HeaderMap) -> bool {
 /// a client with no bearer at all, and the peer borrower's refusal
 /// (`src/peer/serve/mod.rs`), which is path-only.
 ///
-/// A Codex path (`crate::base::provider::Provider::of_path`) other than the one
+/// `provider` is the request's, as `handle` decided it (`Provider::of_request`).
+///
+/// A Codex path other than the one
 /// inference path is relayed with or without a bearer: Codex has no bookkeeping
 /// call a pooled account may answer, so nothing under `/backend-api/` but
 /// Codex model calls reach the rotation; its other paths retain the client credential.
-fn relay_mode(method: &Method, path: &str, client_bearer: bool) -> Option<RelayMode> {
+///
+/// A Kiro call is never relayed, with or without a bearer: every one is
+/// re-credentialed from the pool, so the client sees one account consistently, and
+/// its own bearer never goes to an upstream the relay would name.
+fn relay_mode(
+    method: &Method,
+    path: &str,
+    provider: Provider,
+    client_bearer: bool,
+) -> Option<RelayMode> {
+    if provider == Provider::Kiro {
+        return None;
+    }
     if *method == Method::POST && path_is_under(path, CLIENT_TOKEN_REFRESH_PATH) {
         return Some(RelayMode::Raw);
     }
-    let provider = Provider::of_path(path);
     if CLIENT_CREDENTIAL_PREFIXES
         .iter()
         .any(|base| path_is_under(path, base))
@@ -1533,27 +1558,16 @@ fn relay_mode(method: &Method, path: &str, client_bearer: bool) -> Option<RelayM
         || match provider {
             Provider::Anthropic => false,
             Provider::Codex => !provider.is_inference_path(path),
+            // Returned above: no Kiro call is relayed.
+            Provider::Kiro => false,
         }
     {
         return Some(RelayMode::ClientCredential);
     }
-    if client_bearer && !is_inference_path(path) {
+    if client_bearer && !provider.is_inference_path(path) {
         return Some(RelayMode::ClientCredential);
     }
     None
-}
-
-/// The paths that spend quota and therefore ALWAYS take the pooled path,
-/// whatever credential the client sent: Anthropic's `/v1/messages` and
-/// `/v1/messages/count_tokens`, and Codex's `/backend-api/codex/responses`.
-/// Exact match, and one list: [`crate::base::provider::Provider::is_inference_path`],
-/// which `manager::select::classify_request` reads too.
-///
-/// One exception, decided by `handle` rather than here: a Codex request that names a
-/// workspace routing of its own ([`names_codex_routing`]) is relayed on its own
-/// credential, inference included, and never pooled.
-fn is_inference_path(path: &str) -> bool {
-    Provider::of_path(path).is_inference_path(path)
 }
 
 /// The client's own OAuth bearer, if the request carries one. `Bearer` is
@@ -2906,6 +2920,12 @@ async fn set_control_handler(State(manager): State<Arc<Manager>>, req: Request) 
             ErrorKind::InvalidRequest,
             &crate::manager::codex_control_refusal(&name),
         ),
+        SetControlOutcome::KiroAccount(name) => route_error(
+            &CONTROL_ROUTE,
+            StatusCode::CONFLICT,
+            ErrorKind::InvalidRequest,
+            &crate::manager::kiro_control_refusal(&name),
+        ),
         SetControlOutcome::Applied { name, persist } => json_ok(
             &CONTROL_ROUTE,
             &SetControlResponse {
@@ -2983,6 +3003,19 @@ struct AddAccountRequest {
     /// `add_account_request_carries_the_codex_home` pins it.
     #[serde(default)]
     codex_home: Option<String>,
+    /// A Kiro login's profile and OIDC client ([`config::Account::kiro_profile_arn`] and
+    /// siblings), carried for the same reason as `codex_home`: without them a live
+    /// `tcr login --from-kiro` writes a row that can never refresh.
+    #[serde(default)]
+    kiro_profile_arn: Option<String>,
+    #[serde(default)]
+    kiro_region: Option<String>,
+    #[serde(default)]
+    kiro_client_id: Option<String>,
+    #[serde(default)]
+    kiro_client_secret: Option<String>,
+    #[serde(default)]
+    kiro_client_secret_expires_at: Option<i64>,
 }
 
 /// The 200 body of [`ADD_ACCOUNT_PATH`]. Deserializable too — unit 3's CLI
@@ -3178,6 +3211,11 @@ async fn add_account_handler(State(manager): State<Arc<Manager>>, req: Request) 
         egress: config::Egress::Local,
         egress_strict: false,
         codex_home: parsed.codex_home,
+        kiro_profile_arn: parsed.kiro_profile_arn,
+        kiro_region: parsed.kiro_region,
+        kiro_client_id: parsed.kiro_client_id,
+        kiro_client_secret: parsed.kiro_client_secret,
+        kiro_client_secret_expires_at: parsed.kiro_client_secret_expires_at,
         extra: serde_json::Map::new(),
     };
     // Captured before the move below: on an ambiguous match this is the ONLY
@@ -3698,14 +3736,18 @@ async fn handle_request(
             host.0
                 .eq_ignore_ascii_case(crate::base::provider::CODEX_HOST)
         });
-    let path_provider = Provider::of_path(&path);
+    // Decided ONCE, here, and passed to every routing decision below: a Kiro call is
+    // `POST /` named by its `x-amz-target`, so the path alone would call it Anthropic.
+    let request_provider = Provider::of_request(&path, &parts.headers);
     let provider = if codex_tunnel {
         Provider::Codex
     } else {
-        path_provider
+        request_provider
     };
-    let codex_passthrough = match path_provider {
+    // A Kiro target inside a ChatGPT tunnel names nothing tcr routes: relayed as before.
+    let codex_passthrough = match request_provider {
         Provider::Anthropic => codex_tunnel,
+        Provider::Kiro => codex_tunnel,
         Provider::Codex => false,
     };
     // And the query on its own, for the one consumer that needs the two apart:
@@ -3713,6 +3755,7 @@ async fn handle_request(
     // used to be rebuilt from the path alone. See `fallback::Ask::query`.
     let parts_query = parts.uri.query().map(str::to_string);
     let req_headers = parts.headers;
+    let amz_target = crate::base::provider::kiro_target(&req_headers);
 
     // 1. Auth: when a proxy key is configured, `x-api-key` must match it — EXCEPT
     //    for loopback clients, which are exempt. A localhost personal proxy must
@@ -3740,7 +3783,10 @@ async fn handle_request(
         request_keying(&parts.extensions, &req_headers, manager.request_key())
     {
         manager.record_unkeyed(
-            crate::request_key::Unkeyed::Request(crate::request_key::PathClass::of(&path)),
+            crate::request_key::Unkeyed::Request(crate::request_key::PathClass::of(
+                request_provider,
+                &path,
+            )),
             user_agent,
             parts
                 .extensions
@@ -3889,6 +3935,7 @@ async fn handle_request(
             return upgrade_required_response();
         }
         Provider::Codex | Provider::Anthropic => {}
+        Provider::Kiro => {}
     }
 
     // 1d. Rotation-bypassing relays. A request bound to the CLIENT's identity
@@ -3923,6 +3970,8 @@ async fn handle_request(
             }
         }
         Provider::Codex => {}
+        // The control identity is an Anthropic account; a Kiro bearer is never shown to it.
+        Provider::Kiro => {}
     }
     //     A Codex request that names a workspace routing of its own
     //     ([`names_codex_routing`]) is relayed too, whatever its path, inference
@@ -3933,12 +3982,14 @@ async fn handle_request(
     let path_relay = if codex_passthrough {
         Some(RelayMode::ClientCredential)
     } else {
-        relay_mode(&method, &path, client_bearer.is_some())
+        relay_mode(&method, &path, request_provider, client_bearer.is_some())
     };
     let relay = match path_relay {
         Some(mode) => Some(mode),
         None => match provider {
             Provider::Anthropic => None,
+            // Workspace routing is a ChatGPT header; a Kiro call names none.
+            Provider::Kiro => None,
             Provider::Codex => {
                 if names_codex_routing(&req_headers) {
                     manager.note_codex_unpooled(crate::now_ms());
@@ -4005,6 +4056,25 @@ async fn handle_request(
     // The request's target model: constant across the rotation loop, and drives
     // per-model (Fable-aware) account selection below.
     let request_model = request.model().map(str::to_string);
+    // What the picker is asked. A Kiro row may bridge only a Claude `/v1/messages` turn, and only
+    // with `kiroServesClaude` on: `count_tokens` and every other path stay on Anthropic rows. A
+    // turn asking for a server tool (web search, the advisor) stays too: Kiro would answer it
+    // without running the tool, and nothing would say so.
+    let provider_ask = crate::base::provider::ProviderAsk {
+        provider: request_provider,
+        claude_on_kiro: request_model
+            .as_deref()
+            .filter(|_| {
+                provider == Provider::Anthropic
+                    && path == "/v1/messages"
+                    && manager.kiro_serves_claude()
+                    && !kiro_bridge::request::has_server_tool(&body_bytes)
+            })
+            .map(|model| crate::base::provider::ClaudeOnKiro {
+                model,
+                est_input_tokens: kiro_bridge::request::estimate_input_tokens(body_bytes.len()),
+            }),
+    };
 
     // F1 (`docs/design/panel-tabs.md`): the Claude Code session id embedded in
     // `metadata.user_id`, plus the `tool_use`/`tool_result` blocks of the newest turn,
@@ -4033,6 +4103,7 @@ async fn handle_request(
     // the header is the one place a Codex turn says which session it belongs to.
     let wire_session_id = match provider {
         Provider::Codex => codex_session_id(&req_headers).map(str::to_string),
+        Provider::Kiro => kiro::kiro_conversation_id(&request).map(str::to_string),
         Provider::Anthropic => wire_session_id,
     };
     // Whether THIS request targets a Fable model — the same classification
@@ -4091,6 +4162,7 @@ async fn handle_request(
             &request,
             manager.proxy_secrets(),
             &method,
+            request_provider,
             &path,
             client_is_loopback,
         ) {
@@ -4122,6 +4194,14 @@ async fn handle_request(
     // fleet-wide count: in a mixed fleet the other provider's accounts are never tried for
     // this request, so counting them would read a spent Anthropic rotation as unspent.
     let provider_account_count = manager.provider_account_count(provider);
+    // A Claude request on a fleet whose only rows are Kiro's, that no Kiro row can ever bridge
+    // (`count_tokens`, another path, a server tool, a turn too large): a 400 rather than an
+    // "All 0 accounts exhausted" 429 that Claude Code would retry. Key off never sets it.
+    let kiro_cannot_bridge = provider == Provider::Anthropic
+        && provider_account_count == 0
+        && manager.kiro_serves_claude()
+        && manager.provider_account_count(Provider::Kiro) > 0
+        && !manager.kiro_can_bridge(&provider_ask);
     // Every piece of per-request rotation state, changed only through its methods.
     let mut ladder = Ladder::default();
     // THE BORROWED-REQUEST PATH, and nothing else reaches it: a lease's
@@ -4378,7 +4458,9 @@ async fn handle_request(
                             now,
                             request_model.as_deref(),
                             session_key,
+                            provider_ask,
                             &path,
+                            amz_target,
                             conn_key,
                             request_group.as_deref(),
                         )
@@ -4411,7 +4493,9 @@ async fn handle_request(
     let wants = Wants {
         model: request_model.as_deref(),
         session_key,
+        provider: provider_ask,
         path: &path,
+        target: amz_target,
         conn_key,
         group: request_group.as_deref(),
         is_fable: request_is_fable,
@@ -4483,7 +4567,7 @@ async fn handle_request(
             // that has already crossed one Mac is served here or
             // refused here, never borrowed onward. See that constant.
             let fallback_ask = (method == Method::POST
-                && crate::peer::serve::serve_is_allowed_for_path(&path)
+                && crate::peer::serve::serve_is_allowed_for_path(request_provider, &path)
                 && !req_headers.contains_key(RELAYED_HEADER_NAME))
             .then(|| fallback::Ask {
                 path: &path,
@@ -4610,6 +4694,7 @@ async fn handle_request(
                     strict_group,
                     bound_to,
                     fallback_ask.as_ref(),
+                    kiro_cannot_bridge,
                 )
                 .await;
             }
@@ -4692,7 +4777,9 @@ async fn handle_request(
                                 now,
                                 request_model.as_deref(),
                                 session_key,
+                                provider_ask,
                                 &path,
+                                amz_target,
                                 conn_key,
                                 request_group.as_deref(),
                             )
@@ -4714,6 +4801,7 @@ async fn handle_request(
                         strict_group,
                         bound_to,
                         fallback_ask.as_ref(),
+                        kiro_cannot_bridge,
                     )
                     .await;
                 }
@@ -4740,6 +4828,26 @@ async fn handle_request(
             ladder.bench(idx);
             continue;
         };
+        // The serving row's provider. It differs from the request's only for a Claude turn a
+        // Kiro row bridges (`ProviderAsk::claude_on_kiro`): Kiro's wire out, Anthropic's back.
+        let wire = manager.provider(idx).unwrap_or(provider);
+        let bridged = provider == Provider::Anthropic && wire == Provider::Kiro;
+        // Bridged: the row must name its model and its profile ARN, or it cannot be sent this
+        // turn; benched, so the turn moves on rather than forwarding Kiro's refusal.
+        let bridge_model = if bridged {
+            let (Some(model), Some(arn)) = (
+                request_model
+                    .as_deref()
+                    .and_then(|requested| manager.kiro_model_for(idx, requested)),
+                manager.kiro_profile_arn(idx),
+            ) else {
+                ladder.bench(idx);
+                continue;
+            };
+            Some((model, arn))
+        } else {
+            None
+        };
         // The upstream headers for THIS account, built once and handed to every route this
         // attempt can take (the exit lock below, the direct send, the blind carry), so the
         // three can never disagree about whose credential and whose identity travel together.
@@ -4750,11 +4858,28 @@ async fn handle_request(
         // That id is the row's workspace, its `org_uuid`, else its `account_uuid` for a row
         // saved before the two were split (`Manager::codex_account_id`).
         let upstream_headers = match provider {
+            // Bridged: Kiro's own protocol headers and the pooled bearer, none of the client's.
+            Provider::Anthropic if bridged => kiro::build_kiro_upstream_headers(
+                &HeaderMap::from_iter([
+                    (
+                        CONTENT_TYPE,
+                        HeaderValue::from_static("application/x-amz-json-1.0"),
+                    ),
+                    (
+                        HeaderName::from_static("x-amz-target"),
+                        HeaderValue::from_static(crate::base::provider::KIRO_CHAT_TARGET),
+                    ),
+                    (ACCEPT, HeaderValue::from_static("*/*")),
+                ]),
+                &token,
+            ),
             Provider::Anthropic => build_upstream_headers(&req_headers, &token),
             Provider::Codex => {
                 let id = manager.codex_account_id(idx);
                 build_codex_upstream_headers(&req_headers, &token, id.as_deref())
             }
+            // Kiro: the pooled bearer; its profile ARN is swapped in the body and query below.
+            Provider::Kiro => kiro::build_kiro_upstream_headers(&req_headers, &token),
         };
         // The body THIS account sends, built once beside its headers and for the same reason:
         // the exit lock, the direct send and the blind carry all take this one value, so a
@@ -4769,14 +4894,40 @@ async fn handle_request(
         // unchanged. Codex: the identity is the header set above; the body is opaque (usually
         // zstd). Every no-change path forwards the buffered `Bytes` handle by O(1) refcount
         // clone; only a genuine differing-UUID rewrite allocates.
-        let upstream_body: Option<Bytes> =
+        let upstream_body: Option<Bytes> = if let Some((model, arn)) = &bridge_model {
+            // An unpinned turn gets a conversation of its own.
+            let key = session_key
+                .unwrap_or_else(|| getrandom::u64().unwrap_or_else(|_| crate::now_ms() as u64));
+            let ctx = kiro_bridge::request::BridgeCtx {
+                conversation_id: &kiro_bridge::request::conversation_id_for(key),
+                model_id: &model.id,
+                profile_arn: arn,
+            };
+            match kiro_bridge::request::to_kiro_request(&body_bytes, &ctx) {
+                Ok(body) => Some(body),
+                Err(_) => {
+                    return ClientError::new(
+                        StatusCode::BAD_REQUEST,
+                        ErrorKind::InvalidRequest,
+                        "Request body is not a Messages request.",
+                    )
+                    .respond(provider);
+                }
+            }
+        } else {
             (method != Method::GET && method != Method::HEAD).then(|| match provider {
                 Provider::Anthropic => match manager.account_uuid(idx) {
                     Some(uuid) if uuid.len() == 36 => request.for_account(&uuid),
                     _ => body_bytes.clone(),
                 },
                 Provider::Codex => body_bytes.clone(),
-            });
+                // Kiro: the serving account's profile replaces the client's.
+                Provider::Kiro => match manager.kiro_profile_arn(idx) {
+                    Some(arn) => kiro::swap_profile_arn_in_body(&body_bytes, &arn),
+                    None => body_bytes.clone(),
+                },
+            })
+        };
         // **The exit lock, before the direct attempt and not inside its failure
         // arm.** An account the operator locked to one Mac leaves from that Mac
         // on EVERY request, working direct path or not: the whole point is that
@@ -4794,33 +4945,35 @@ async fn handle_request(
         // `TakeTheDirectPath` before a file, a key or a socket is touched. The
         // decision, the refusal and the one fallback log line are all in
         // `peer::tunnel::egress`.
-        let already_paced = match crate::peer::tunnel::egress::pinned_egress(
-            crate::peer::tunnel::egress::PinnedAttempt {
-                manager: &manager,
-                account_idx: idx,
-                method: &method,
-                path_and_query: &path_and_query,
-                headers: upstream_headers.clone(),
-                body: upstream_body.clone(),
-                peers_path: &crate::peer::tunnel::egress::peers_path(),
-                session_key,
-                session_kind,
-                wire_session_id: wire_session_id.as_deref(),
-                model: request_model.clone(),
-                tool_uses: &wire_tool_uses,
-                tool_results: &wire_tool_results,
-            },
-        )
-        .await
-        {
-            // `paced` and not a second `throttle_send`: a pin that could not
-            // be honoured has already waited on this account's own bucket
-            // inside the exit lock, and pacing it again below made one client
-            // request spend two slots on the one account an operator had
-            // explicitly asked to shape.
-            crate::peer::tunnel::egress::PinnedEgress::TakeTheDirectPath { paced } => paced,
-            crate::peer::tunnel::egress::PinnedEgress::Answered(response) => return response,
-        };
+        // A bridged turn never takes the exit lock: a peer would replay it on its Anthropic path.
+        let already_paced = !bridged
+            && match crate::peer::tunnel::egress::pinned_egress(
+                crate::peer::tunnel::egress::PinnedAttempt {
+                    manager: &manager,
+                    account_idx: idx,
+                    method: &method,
+                    path_and_query: &path_and_query,
+                    headers: upstream_headers.clone(),
+                    body: upstream_body.clone(),
+                    peers_path: &crate::peer::tunnel::egress::peers_path(),
+                    session_key,
+                    session_kind,
+                    wire_session_id: wire_session_id.as_deref(),
+                    model: request_model.clone(),
+                    tool_uses: &wire_tool_uses,
+                    tool_results: &wire_tool_results,
+                },
+            )
+            .await
+            {
+                // `paced` and not a second `throttle_send`: a pin that could not
+                // be honoured has already waited on this account's own bucket
+                // inside the exit lock, and pacing it again below made one client
+                // request spend two slots on the one account an operator had
+                // explicitly asked to shape.
+                crate::peer::tunnel::egress::PinnedEgress::TakeTheDirectPath { paced } => paced,
+                crate::peer::tunnel::egress::PinnedEgress::Answered(response) => return response,
+            };
         // This account's OWN client — fetched INSIDE the loop, keyed on the idx
         // this iteration is actually about to serve. Hoisting this above the
         // loop (as it used to be) reused whichever account was selected FIRST
@@ -4836,7 +4989,32 @@ async fn handle_request(
         // encoding, then set OUR bearer (the client's authorization was dropped).
         // The origin is the request's provider's: a Codex request never reaches
         // the Anthropic upstream, whichever account served it.
-        let url = format!("{}{}", manager.upstream_for(provider), path_and_query);
+        let url = match provider {
+            Provider::Anthropic if bridged => format!(
+                "{}/",
+                manager.kiro_origin(idx, crate::base::provider::KIRO_CHAT_TARGET)
+            ),
+            Provider::Anthropic | Provider::Codex => {
+                format!("{}{}", manager.upstream_for(provider), path_and_query)
+            }
+            // Kiro: the host is per target and per the serving profile's region, and a
+            // query-string `profileArn` names the serving profile too.
+            Provider::Kiro => {
+                let origin = manager.kiro_origin(idx, amz_target.unwrap_or_default());
+                match (
+                    path_and_query.split_once('?'),
+                    manager.kiro_profile_arn(idx),
+                ) {
+                    (Some((path, query)), Some(arn)) => {
+                        format!(
+                            "{origin}{path}?{}",
+                            kiro::swap_profile_arn_in_query(query, &arn)
+                        )
+                    }
+                    _ => format!("{origin}{path_and_query}"),
+                }
+            }
+        };
         let mut builder = http
             .request(method.clone(), &url)
             .headers(upstream_headers.clone());
@@ -4886,7 +5064,7 @@ async fn handle_request(
                     // reached the host" from "the host went quiet mid-request".
                     ladder.transport_failed();
                     manager.record_upstream_error(
-                        provider,
+                        wire,
                         crate::records::observations::ErrorKind::Transport,
                     );
                     // **Blind peer egress, the one offer per request.**
@@ -4963,6 +5141,8 @@ async fn handle_request(
                         && nothing_ever_left_this_box
                         && rotation_is_spent
                         && provider.on_peer_mesh()
+                        // A bridged attempt went to Kiro, which the mesh never carries.
+                        && !bridged
                     {
                         ladder.spend_peer_egress();
                         let peers_path = crate::peer::tunnel::egress::peers_path();
@@ -5171,20 +5351,117 @@ async fn handle_request(
                 if let Some(kind) =
                     crate::records::observations::ErrorKind::of_status(status.as_u16())
                 {
-                    manager.record_upstream_error(provider, kind);
+                    manager.record_upstream_error(wire, kind);
                 }
             }
             let up_headers = resp.headers().clone();
             let rejections = quota_rejections(&up_headers);
-            match provider {
+            // Every hold and refusal decision below reads the serving row's wire, so a bridged
+            // Kiro reply is judged exactly as a kiro-cli one is.
+            match wire {
                 Provider::Codex if status == StatusCode::TOO_MANY_REQUESTS => {}
                 Provider::Codex | Provider::Anthropic => {
                     manager.update_quota_serving(&in_flight, &up_headers, status.as_u16());
                 }
+                // Kiro carries no quota headers; its credits are read by its usage probe.
+                Provider::Kiro => {}
             }
             // Any non-429 is live proof a rate-limit hold no longer binds.
             if status.as_u16() != 429 {
                 manager.clear_rate_limited(idx);
+            }
+
+            // Kiro: a conversation is "moved" when this account is not the one it was pinned to
+            // as the request arrived. Out of credits (402) holds the account to its credit reset
+            // and moves the turn on; a 400 on a moved conversation goes back to the client.
+            // A bridged 400 is never a moved conversation: that refusal is kiro-cli's own history.
+            let kiro_moved = !bridged && session_pin.is_some_and(|pin| pin != idx);
+            match wire {
+                Provider::Kiro if status == StatusCode::PAYMENT_REQUIRED => {
+                    tracing::info!(
+                        account = account_name.as_deref().unwrap_or("?"),
+                        account_index = idx,
+                        "Kiro 402: out of credits, holding the account and rotating"
+                    );
+                    manager.mark_kiro_out_of_credits(idx);
+                    break 'attempt Step::Rotate;
+                }
+                // A bridged 400 is most likely a shape tcr's conversion got wrong, which
+                // Anthropic could serve: the turn moves on, and the session is unpinned so its
+                // next turn does not come back here. With nowhere else to go, the client gets
+                // the 400 in Anthropic's shape (`Tally::verdict`).
+                Provider::Kiro if bridged && status == StatusCode::BAD_REQUEST => {
+                    let body = if let Ok(Ok(body)) = tokio::time::timeout(
+                        Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                        read_capped_body(resp.bytes_stream(), RATE_LIMIT_BODY_CAP),
+                    )
+                    .await
+                    {
+                        log_upstream_error_body(idx, account_name.as_deref(), status, &body);
+                        body
+                    } else {
+                        tracing::warn!(
+                            account_index = idx,
+                            "bridged Kiro 400 body could not be read within the cap"
+                        );
+                        Bytes::new()
+                    };
+                    if let Some(path) = manager.incident_log() {
+                        let shape = upstream_body
+                            .as_deref()
+                            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+                            .map(|kiro| kiro_bridge::request::request_shape(&kiro));
+                        let mut fields = serde_json::Map::new();
+                        fields.insert("account_index".into(), idx.into());
+                        fields.insert("account".into(), account_name.as_deref().into());
+                        fields.insert("status".into(), status.as_u16().into());
+                        fields.insert(
+                            "body".into(),
+                            String::from_utf8_lossy(&body[..body.len().min(INCIDENT_BODY_CAP)])
+                                .into(),
+                        );
+                        fields.insert("shape".into(), shape.into());
+                        crate::stores::incidents::record(path, "kiro_bridge_400", fields);
+                    }
+                    if let Some(key) = session_key
+                        && manager.affinity_pin(key) == Some(idx)
+                    {
+                        manager.unpin(key);
+                    }
+                    ladder.bridged_400(kiro_bridge::reply::anthropic_error_body(status, &body));
+                    break 'attempt Step::Rotate;
+                }
+                Provider::Kiro if status == StatusCode::BAD_REQUEST && kiro_moved => {
+                    let body = tokio::time::timeout(
+                        Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                        read_capped_body(resp.bytes_stream(), MAX_BODY_BYTES),
+                    )
+                    .await;
+                    let Ok(Ok(body)) = body else {
+                        break 'attempt Step::Answer(
+                            ClientError::new(
+                                StatusCode::BAD_GATEWAY,
+                                ErrorKind::Proxy,
+                                "Failed to read the upstream Kiro refusal.",
+                            )
+                            .respond(provider),
+                        );
+                    };
+                    log_upstream_error_body(idx, account_name.as_deref(), status, &body);
+                    break 'attempt Step::Answer(
+                        kiro_moved_refusal(&manager, session_key, status, &up_headers, &body)
+                            .unwrap_or_else(|| {
+                                build_response(
+                                    status,
+                                    &up_headers,
+                                    Body::from(body),
+                                    ServedBy::PooledAccount,
+                                )
+                            }),
+                    );
+                }
+                Provider::Kiro => {}
+                Provider::Anthropic | Provider::Codex => {}
             }
 
             // 401 → force-refresh once, then retry the SAME account with the fresh
@@ -5288,9 +5565,11 @@ async fn handle_request(
                 // exactly as the 429 arm reads its body, so a body that never
                 // completes cannot become a hang. A Codex body can also be forwarded, so it gets
                 // the ordinary response cap rather than the smaller diagnostic-only cap.
-                let body_cap = match provider {
+                let body_cap = match wire {
                     Provider::Anthropic => RATE_LIMIT_BODY_CAP,
                     Provider::Codex => MAX_BODY_BYTES,
+                    // Kiro: a moved conversation's refusal is forwarded whole.
+                    Provider::Kiro => MAX_BODY_BYTES,
                 };
                 let body = if let Ok(Ok(body)) = tokio::time::timeout(
                     Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
@@ -5308,7 +5587,7 @@ async fn handle_request(
                     );
                     None
                 };
-                match provider {
+                match wire {
                     Provider::Codex => {
                         if body.is_none() {
                             let hold = NO_GUIDANCE_HOLD_SECS
@@ -5346,6 +5625,18 @@ async fn handle_request(
                                 )
                                 .respond(provider),
                             });
+                        }
+                    }
+                    // Kiro: a moved conversation the new account refuses goes back to the
+                    // client, unpinned, rather than walking the pool; any other 403 is the plain
+                    // refusal below.
+                    Provider::Kiro => {
+                        if kiro_moved
+                            && let Some(body) = body.as_deref()
+                            && let Some(answer) =
+                                kiro_moved_refusal(&manager, session_key, status, &up_headers, body)
+                        {
+                            break 'attempt Step::Answer(answer);
                         }
                     }
                     Provider::Anthropic => {}
@@ -5417,144 +5708,174 @@ async fn handle_request(
                 // Those measurements are Anthropic's (`?beta=true`, `unified-status`), and no
                 // Codex request or 429 carries either, so a Codex 429 never takes this branch:
                 // it would forward every one with no account held. Codex's arm is below.
-                match provider {
-                    Provider::Anthropic
-                        if is_request_scoped_429(
-                            &path_and_query,
-                            &up_headers,
-                            !rejections.is_empty(),
-                        ) =>
-                    {
-                        tracing::warn!(
-                            account = account_name.as_deref().unwrap_or("?"),
-                            account_index = idx,
-                            path = %path_and_query,
-                            "upstream 429 with no quota guidance on a request without ?beta=true: \
-                             refused for the request, not the account, so it is forwarded and no \
-                             account is parked"
-                        );
-                        // Falls through to the terminal outcome below, which counts the
-                        // request, logs the body (`log_upstream_error_body`) and forwards it
-                        // verbatim, the same path a 400 or a spent 529 takes.
+                let request_scoped = match wire {
+                    Provider::Anthropic => {
+                        is_request_scoped_429(&path_and_query, &up_headers, !rejections.is_empty())
                     }
-                    Provider::Anthropic | Provider::Codex => {
-                        // Read the bounded body before deciding whether Codex refused quota. Some
-                        // quota errors carry no reached-type header at all.
-                        let refusal_body = if let Ok(Ok(body)) = tokio::time::timeout(
-                            Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
-                            read_capped_body(resp.bytes_stream(), RATE_LIMIT_BODY_CAP),
-                        )
-                        .await
-                        {
-                            log_upstream_error_body(idx, account_name.as_deref(), status, &body);
-                            body
-                        } else {
-                            tracing::warn!(
-                                account_index = idx,
-                                "upstream 429 body could not be read within the cap"
+                    Provider::Codex => false,
+                    // Kiro: a model-side 429 is read from its body below.
+                    Provider::Kiro => false,
+                };
+                if request_scoped {
+                    tracing::warn!(
+                        account = account_name.as_deref().unwrap_or("?"),
+                        account_index = idx,
+                        path = %path_and_query,
+                        "upstream 429 with no quota guidance on a request without ?beta=true: \
+                         refused for the request, not the account, so it is forwarded and no \
+                         account is parked"
+                    );
+                    // Falls through to the terminal outcome below, which counts the
+                    // request, logs the body (`log_upstream_error_body`) and forwards it
+                    // verbatim, the same path a 400 or a spent 529 takes.
+                } else {
+                    // Every provider: the inner match below decides per provider.
+                    // Read the bounded body before deciding whether Codex refused quota. Some
+                    // quota errors carry no reached-type header at all.
+                    let refusal_body = if let Ok(Ok(body)) = tokio::time::timeout(
+                        Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                        read_capped_body(resp.bytes_stream(), RATE_LIMIT_BODY_CAP),
+                    )
+                    .await
+                    {
+                        log_upstream_error_body(idx, account_name.as_deref(), status, &body);
+                        body
+                    } else {
+                        tracing::warn!(
+                            account_index = idx,
+                            "upstream 429 body could not be read within the cap"
+                        );
+                        Bytes::new()
+                    };
+                    let retry_after = retry_after_raw.unwrap_or(60);
+                    // Codex quota bodies name the reset in Unix seconds; prefer it to header
+                    // windows, then retry-after, then the short default. Plain rate limits keep
+                    // their retry-after even when a response also carries window readings.
+                    match wire {
+                        Provider::Codex => {
+                            let clock = OffsetDateTime::now_utc();
+                            let refusal = crate::records::quota::CodexQuotaRefusal::parse(
+                                &up_headers,
+                                &refusal_body,
+                                clock,
                             );
-                            Bytes::new()
-                        };
-                        let retry_after = retry_after_raw.unwrap_or(60);
-                        // Codex quota bodies name the reset in Unix seconds; prefer it to header
-                        // windows, then retry-after, then the short default. Plain rate limits keep
-                        // their retry-after even when a response also carries window readings.
-                        match provider {
-                            Provider::Codex => {
-                                let clock = OffsetDateTime::now_utc();
-                                let refusal = crate::records::quota::CodexQuotaRefusal::parse(
-                                    &up_headers,
-                                    &refusal_body,
-                                    clock,
-                                );
-                                manager.update_quota_with_codex_refusal_serving(
-                                    &in_flight,
-                                    &up_headers,
-                                    429,
-                                    refusal.as_ref(),
-                                );
-                                let quota_refusal = refusal.is_some();
-                                let hold = refusal
-                                    .as_ref()
-                                    .and_then(|refusal| refusal.reset)
-                                    .map_or(retry_after, |reset| {
-                                        reset
-                                            .unix_timestamp()
-                                            .saturating_sub(clock.unix_timestamp())
-                                    });
-                                // A quota refusal is held and benched; a plain rate limit parks
-                                // on its timer, exactly as the Anthropic arm below parks one.
-                                let step = if quota_refusal {
-                                    manager.mark_codex_quota_limited(idx, hold);
-                                    Step::Rotate
-                                } else {
-                                    let count = ladder.retries_429(idx);
-                                    let jitter = i64::from(clock.nanosecond())
-                                        % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
-                                    match classify_transient_429(retry_after_raw, count, jitter) {
-                                        Transient429::InlineWait(wait) => {
-                                            ladder.spend_429_retry(idx);
-                                            tokio::time::sleep(Duration::from_secs(wait as u64))
-                                                .await;
-                                            break 'attempt Step::RetrySame;
-                                        }
-                                        Transient429::Park(wait) => {
-                                            manager.mark_rate_limited(idx, wait);
-                                            Step::Park
-                                        }
+                            manager.update_quota_with_codex_refusal_serving(
+                                &in_flight,
+                                &up_headers,
+                                429,
+                                refusal.as_ref(),
+                            );
+                            let quota_refusal = refusal.is_some();
+                            let hold = refusal.as_ref().and_then(|refusal| refusal.reset).map_or(
+                                retry_after,
+                                |reset| {
+                                    reset
+                                        .unix_timestamp()
+                                        .saturating_sub(clock.unix_timestamp())
+                                },
+                            );
+                            // A quota refusal is held and benched; a plain rate limit parks
+                            // on its timer, exactly as the Anthropic arm below parks one.
+                            let step = if quota_refusal {
+                                manager.mark_codex_quota_limited(idx, hold);
+                                Step::Rotate
+                            } else {
+                                let count = ladder.retries_429(idx);
+                                let jitter = i64::from(clock.nanosecond())
+                                    % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
+                                match classify_transient_429(retry_after_raw, count, jitter) {
+                                    Transient429::InlineWait(wait) => {
+                                        ladder.spend_429_retry(idx);
+                                        tokio::time::sleep(Duration::from_secs(wait as u64)).await;
+                                        break 'attempt Step::RetrySame;
                                     }
+                                    Transient429::Park(wait) => {
+                                        manager.mark_rate_limited(idx, wait);
+                                        Step::Park
+                                    }
+                                }
+                            };
+                            tracing::info!(
+                                account_index = idx,
+                                quota_refusal,
+                                "Codex 429: holding the account and rotating"
+                            );
+                            break 'attempt step;
+                        }
+                        // Kiro: a 429 naming the model's capacity is about the model, not
+                        // this account, so it is forwarded with no hold and no move. Any
+                        // other parks the account for its `retry-after` (60s when absent)
+                        // and moves the turn on.
+                        Provider::Kiro => {
+                            if kiro::is_model_capacity_429(&refusal_body) {
+                                let (headers, body) = if bridged {
+                                    (
+                                        json_headers(),
+                                        kiro_bridge::reply::anthropic_error_body(
+                                            status,
+                                            &refusal_body,
+                                        ),
+                                    )
+                                } else {
+                                    (up_headers, refusal_body)
                                 };
-                                tracing::info!(
-                                    account_index = idx,
-                                    quota_refusal,
-                                    "Codex 429: holding the account and rotating"
-                                );
-                                break 'attempt step;
+                                break 'attempt Step::Answer(build_response(
+                                    status,
+                                    &headers,
+                                    Body::from(body),
+                                    ServedBy::PooledAccount,
+                                ));
                             }
-                            Provider::Anthropic => {}
+                            manager.mark_rate_limited(idx, retry_after);
+                            tracing::info!(
+                                account_index = idx,
+                                retry_after,
+                                "Kiro 429: parking the account and rotating"
+                            );
+                            break 'attempt Step::Park;
                         }
-                        if !rejections.is_empty() {
-                            // A model-scoped rejection is recorded in the window the selector
-                            // already gates that model class on, NOT as an account-wide hold:
-                            // the account still serves every other model class, and the window
-                            // self-frees at its own reset (issue #178). A rejection any shared
-                            // scope reports is account-wide and still arms the hold — clamped
-                            // to `MAX_RATE_LIMIT_HOLD_SECONDS` by `mark_rate_limited`, whose
-                            // doc-comment explains why durable exhaustion must be carried by
-                            // the learned quota rather than by an unbounded hold.
-                            if rejections.contains(&UnifiedRejectionKind::FableWeekly) {
-                                manager.mark_model_weekly_rejected(idx, &up_headers);
-                            }
-                            if rejections
-                                .iter()
-                                .any(|kind| !matches!(kind, UnifiedRejectionKind::FableWeekly))
-                            {
-                                manager.mark_rate_limited(
-                                    idx,
-                                    jittered_quota_hold(retry_after, now.nanosecond()),
-                                );
-                            }
-                            break 'attempt Step::Rotate;
+                        Provider::Anthropic => {}
+                    }
+                    if !rejections.is_empty() {
+                        // A model-scoped rejection is recorded in the window the selector
+                        // already gates that model class on, NOT as an account-wide hold:
+                        // the account still serves every other model class, and the window
+                        // self-frees at its own reset (issue #178). A rejection any shared
+                        // scope reports is account-wide and still arms the hold — clamped
+                        // to `MAX_RATE_LIMIT_HOLD_SECONDS` by `mark_rate_limited`, whose
+                        // doc-comment explains why durable exhaustion must be carried by
+                        // the learned quota rather than by an unbounded hold.
+                        if rejections.contains(&UnifiedRejectionKind::FableWeekly) {
+                            manager.mark_model_weekly_rejected(idx, &up_headers);
                         }
-                        let count = ladder.retries_429(idx);
-                        // Desync the no-guidance un-park across accounts that tripped together;
-                        // derive the jitter from the loop clock so no `rand` dependency is needed.
-                        let jitter =
-                            i64::from(now.nanosecond()) % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
-                        match classify_transient_429(retry_after_raw, count, jitter) {
-                            Transient429::InlineWait(wait) => {
-                                ladder.spend_429_retry(idx);
-                                tokio::time::sleep(Duration::from_secs(wait as u64)).await;
-                                break 'attempt Step::RetrySame; // after the bounded wait
-                            }
-                            Transient429::Park(wait) => {
-                                manager.mark_rate_limited(idx, wait);
-                                // Benched AND re-admittable: a timer that expires on its own, so
-                                // the soft-wait above may take it back. The Codex arm above parks
-                                // its non-quota hold the same way; every other bench in this loop
-                                // is `Step::Rotate`, which is not re-admitted.
-                                break 'attempt Step::Park;
-                            }
+                        if rejections
+                            .iter()
+                            .any(|kind| !matches!(kind, UnifiedRejectionKind::FableWeekly))
+                        {
+                            manager.mark_rate_limited(
+                                idx,
+                                jittered_quota_hold(retry_after, now.nanosecond()),
+                            );
+                        }
+                        break 'attempt Step::Rotate;
+                    }
+                    let count = ladder.retries_429(idx);
+                    // Desync the no-guidance un-park across accounts that tripped together;
+                    // derive the jitter from the loop clock so no `rand` dependency is needed.
+                    let jitter = i64::from(now.nanosecond()) % (NO_GUIDANCE_JITTER_MAX_SECS + 1);
+                    match classify_transient_429(retry_after_raw, count, jitter) {
+                        Transient429::InlineWait(wait) => {
+                            ladder.spend_429_retry(idx);
+                            tokio::time::sleep(Duration::from_secs(wait as u64)).await;
+                            break 'attempt Step::RetrySame; // after the bounded wait
+                        }
+                        Transient429::Park(wait) => {
+                            manager.mark_rate_limited(idx, wait);
+                            // Benched AND re-admittable: a timer that expires on its own, so
+                            // the soft-wait above may take it back. The Codex arm above parks
+                            // its non-quota hold the same way; every other bench in this loop
+                            // is `Step::Rotate`, which is not re-admitted.
+                            break 'attempt Step::Park;
                         }
                     }
                 }
@@ -5640,7 +5961,9 @@ async fn handle_request(
                             failover_now,
                             request_model.as_deref(),
                             session_key,
+                            provider_ask,
                             &path,
+                            amz_target,
                             conn_key,
                             request_group.as_deref(),
                         )
@@ -5711,6 +6034,7 @@ async fn handle_request(
                 // The provider this request was routed on, decided once from its path.
                 wire: match provider {
                     Provider::Codex => WireFold::Codex { path: &path },
+                    Provider::Kiro => WireFold::Kiro,
                     Provider::Anthropic => WireFold::Anthropic {
                         model: request_model.clone(),
                         tool_uses: &wire_tool_uses,
@@ -5722,7 +6046,10 @@ async fn handle_request(
         // A history bound elsewhere and answered here has moved here: re-bind its tokens, or the
         // next full-history request is held back to the old account's cold cache once it
         // recovers (`Manager::rebind_served_history`).
-        if status.is_success() && minted.is_some_and(|(bound_idx, _)| bound_idx != idx) {
+        // Never to a bridged Kiro row: it mints nothing and cannot read signed thinking, so the
+        // binding stays with the account that signed it.
+        if status.is_success() && !bridged && minted.is_some_and(|(bound_idx, _)| bound_idx != idx)
+        {
             manager.rebind_served_history(
                 &bound.tokens,
                 idx,
@@ -5731,6 +6058,50 @@ async fn handle_request(
             );
         }
 
+        match provider {
+            // Kiro: a 2xx is an AWS event stream, binary-framed and not SSE, so `sniff_sse` would
+            // send it to the buffered arm and kiro-cli would see nothing until the turn ended.
+            // Relayed as it arrives, unparsed; the in-flight guard lives as long as the body.
+            Provider::Kiro if status.is_success() => {
+                let body = resp.bytes_stream().map(move |chunk| {
+                    let _held = &in_flight;
+                    chunk
+                });
+                return build_response(
+                    status,
+                    &up_headers,
+                    Body::from_stream(body),
+                    ServedBy::PooledAccount,
+                );
+            }
+            Provider::Kiro => {}
+            Provider::Codex => {}
+            Provider::Anthropic => {}
+        }
+        // Bridged: a 2xx's Kiro event stream becomes Anthropic SSE here, so everything below (the
+        // ledger, timing, logging) reads the reply Claude Code is sent. A non-streaming turn and
+        // an error are buffered and answered as Anthropic JSON (`bridged_json`).
+        let up_headers = if bridged {
+            if status.is_success() && client_streams(&body_bytes) {
+                bridged_headers("text/event-stream")
+            } else {
+                json_headers()
+            }
+        } else {
+            up_headers
+        };
+        let mut upstream_body = match &bridge_model {
+            Some((model, _)) if status.is_success() => {
+                futures::future::Either::Left(Box::pin(kiro_bridge::reply::translate_stream(
+                    resp.bytes_stream(),
+                    kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),
+                )))
+            }
+            _ => futures::future::Either::Right(
+                resp.bytes_stream()
+                    .map(|chunk| chunk.map_err(std::io::Error::other)),
+            ),
+        };
         let declared_stream = up_headers
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
@@ -5738,8 +6109,7 @@ async fn handle_request(
         // The header is not the whole answer: a 2xx SSE body under any other Content-Type was
         // buffered and parsed as JSON, so its tokens never reached the ledger. Such a body's
         // first bytes decide, and the chunks read to decide go back in front of the rest.
-        let mut upstream_body = resp.bytes_stream();
-        let (is_stream, sniffed) = if declared_stream || !status.is_success() {
+        let (is_stream, sniffed) = if declared_stream || !status.is_success() || bridged {
             (declared_stream, Vec::new())
         } else {
             sniff_sse(&mut upstream_body).await
@@ -5799,6 +6169,7 @@ async fn handle_request(
                 wire_session_id: wire_session_id.clone(),
                 request_model: request_model.clone(),
                 extended_ttl,
+                served_model: bridge_model.as_ref().map(|(m, _)| m.id.clone()),
             };
             // The request's clock moves into the passthrough body (`StreamTiming`),
             // which finishes it when the body ends and sends the fields here, to
@@ -5824,7 +6195,7 @@ async fn handle_request(
                     bound_tokens,
                     codex_tool_calls,
                     codex_stream_limit,
-                } = parse_sse_usage(byte_stream, provider, &turn.path).await;
+                } = parse_sse_usage(byte_stream, provider, &turn.path, bridged).await;
                 // A 200 can carry a quota refusal in its SSE body. The client has
                 // already received that stream, so never replay it here; bench the
                 // serving account before its next pinned turn is selected.
@@ -5880,7 +6251,7 @@ async fn handle_request(
                     None
                 };
                 if status.is_success() {
-                    manager_side.record_response_model(provider, response_model.as_deref());
+                    manager_side.record_response_model(wire, response_model.as_deref());
                 }
                 if parsed.input_total > 0 || parsed.output > 0 {
                     turn.finish(&manager_side, status, &parsed, usage_model, timing.as_ref());
@@ -6064,7 +6435,7 @@ async fn handle_request(
             Ok(bytes) => bytes,
             Err(BodyReadError::Transport) => {
                 manager.record_upstream_error(
-                    provider,
+                    wire,
                     crate::records::observations::ErrorKind::Transport,
                 );
                 return ClientError::new(
@@ -6084,6 +6455,11 @@ async fn handle_request(
             }
         };
         timing.mark_body_buffered();
+        let (status, bytes) = if bridged {
+            bridged_json(status, &bytes)
+        } else {
+            (status, bytes)
+        };
         match provider {
             Provider::Codex => {
                 if status == StatusCode::BAD_REQUEST
@@ -6100,6 +6476,8 @@ async fn handle_request(
                     continue;
                 }
             }
+            // Kiro: its one model-side refusal, a capacity 429, is forwarded by the 429 arm.
+            Provider::Kiro => {}
             Provider::Anthropic => {}
         }
         // Only a forwarded body is the client's first byte. A model rejection
@@ -6119,7 +6497,7 @@ async fn handle_request(
             manager.record_bound_tokens(&response.bound_tokens, idx, crate::now_ms());
             let parsed = response.usage;
             let response_model = response.model;
-            manager.record_response_model(provider, response_model.as_deref());
+            manager.record_response_model(wire, response_model.as_deref());
             if parsed.input_total > 0 || parsed.output > 0 {
                 // The `request usage` line carries the timing, so `handle` must not log it a
                 // second time: disarmed. No Codex tool calls are read here: codex streams its
@@ -6135,6 +6513,7 @@ async fn handle_request(
                     wire_session_id: wire_session_id.clone(),
                     request_model: request_model.clone(),
                     extended_ttl,
+                    served_model: bridge_model.as_ref().map(|(m, _)| m.id.clone()),
                 }
                 .finish(&manager, status, &parsed, response_model, Some(&t));
             }
@@ -6185,6 +6564,47 @@ async fn handle_request(
         strict_group,
         bound_to,
     )
+}
+
+/// The headers of a reply tcr writes for a bridged Claude turn: only its content type, never
+/// Kiro's own `x-amz*` headers.
+fn bridged_headers(content_type: &'static str) -> HeaderMap {
+    HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static(content_type))])
+}
+
+fn json_headers() -> HeaderMap {
+    bridged_headers("application/json")
+}
+
+/// Whether a Messages request asked to be streamed (`"stream": true`).
+fn client_streams(body: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Flag {
+        #[serde(default)]
+        stream: bool,
+    }
+    serde_json::from_slice::<Flag>(body).is_ok_and(|flag| flag.stream)
+}
+
+/// A bridged reply's buffered body as the Anthropic JSON the client reads: a 2xx's translated
+/// SSE folded into one message, an error in Anthropic's envelope. An `error` event inside a 2xx
+/// takes the status its type names.
+fn bridged_json(status: StatusCode, body: &[u8]) -> (StatusCode, Bytes) {
+    if !status.is_success() {
+        return (
+            status,
+            kiro_bridge::reply::anthropic_error_body(status, body),
+        );
+    }
+    let message = kiro_bridge::reply::sse_to_message(body);
+    let status = match message["error"]["type"].as_str() {
+        None => status,
+        Some("rate_limit_error") => StatusCode::TOO_MANY_REQUESTS,
+        Some("permission_error") => StatusCode::FORBIDDEN,
+        Some("invalid_request_error") => StatusCode::BAD_REQUEST,
+        Some(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, Bytes::from(message.to_string()))
 }
 
 /// Why [`read_capped_body`] stopped short of a full buffer.
@@ -7333,6 +7753,7 @@ fn parse_non_streamed_response(bytes: &[u8], provider: Provider) -> NonStreamedR
             response_bound_tokens_from_value(&value),
         ),
         Provider::Codex => (Vec::new(), Vec::new()),
+        Provider::Kiro => (Vec::new(), Vec::new()),
     };
     NonStreamedResponse {
         usage: parsed.usage,
@@ -7388,6 +7809,13 @@ fn usage_from_value(value: &Value, provider: Provider) -> JsonParse {
             return JsonParse {
                 usage: codex_parsed_usage(usage),
                 model,
+            };
+        }
+        // Kiro: its usage reading is wired in a later task; it reports none of Codex's.
+        Provider::Kiro => {
+            return JsonParse {
+                model,
+                ..JsonParse::default()
             };
         }
         Provider::Anthropic => {}
@@ -7651,7 +8079,12 @@ fn response_bound_tokens_from_value(value: &Value) -> Vec<MintedToken> {
 /// a missing Responses terminator, while explicit error events still count.
 /// A Codex quota or rate-limit failure also returns [`SseParse::codex_stream_limit`]
 /// so the caller holds that account for subsequent turns without replaying this stream.
-async fn parse_sse_usage<S, B, E>(stream: S, provider: Provider, path: &str) -> SseParse
+async fn parse_sse_usage<S, B, E>(
+    stream: S,
+    provider: Provider,
+    path: &str,
+    bridged: bool,
+) -> SseParse
 where
     S: futures::Stream<Item = Result<B, E>>,
     B: AsRef<[u8]>,
@@ -7741,6 +8174,8 @@ where
                 }
                 continue;
             }
+            // Kiro: its event-stream usage is read in a later task; nothing parsed as Codex's.
+            Provider::Kiro => continue,
             Provider::Anthropic => {}
         }
         let Ok(value) = serde_json::from_str::<Value>(&event.data) else {
@@ -7777,13 +8212,24 @@ where
                     }
                 }
             }
-            Some("message_delta")
-                if let Some(out) = value
-                    .get("usage")
+            Some("message_delta") => {
+                let usage = value.get("usage");
+                if let Some(out) = usage
                     .and_then(|u| u.get("output_tokens"))
-                    .and_then(Value::as_u64) =>
-            {
-                parsed.output = out;
+                    .and_then(Value::as_u64)
+                {
+                    parsed.output = out;
+                }
+                // Bridged: Kiro reports input only at the end (`contextUsageEvent`), after
+                // `message_start` went out with 0, so the translator's delta carries it.
+                if bridged
+                    && let Some(input) = usage
+                        .and_then(|u| u.get("input_tokens"))
+                        .and_then(Value::as_u64)
+                        .filter(|&n| n > 0)
+                {
+                    parsed.input_total = input;
+                }
             }
             Some("message_stop") => {
                 saw_message_stop = true;
@@ -7955,10 +8401,13 @@ where
     let confirmed_turn = match provider {
         Provider::Anthropic => saw_message_start,
         Provider::Codex => true,
+        Provider::Kiro => true,
     };
     let expects_turn_end = match provider {
         Provider::Anthropic => true,
         Provider::Codex => path == crate::base::provider::CODEX_RESPONSES_PATH,
+        // Kiro: no turn terminator is read for it yet.
+        Provider::Kiro => false,
     };
     if expects_turn_end
         && !saw_turn_end
@@ -8250,6 +8699,7 @@ async fn exhausted_or_fallback(
     strict_group: Option<&str>,
     bound_to: Option<usize>,
     ask: Option<&fallback::Ask<'_>>,
+    kiro_cannot_bridge: bool,
 ) -> Response {
     // **A HARD ACCOUNT LOCK NEVER REACHES A PROVIDER.** `lock_account` is the
     // operator saying this fleet is one account for as long as it is set, so a
@@ -8275,6 +8725,20 @@ async fn exhausted_or_fallback(
             "no local account could serve this request, served through a fallback provider"
         );
         return response;
+    }
+    // A 400, as Codex's missing pool is: the client retries a 429, and waiting adds no account.
+    if kiro_cannot_bridge {
+        tracing::warn!(
+            provider = provider.as_str(),
+            "no Claude account, and no Kiro account can bridge this request"
+        );
+        return ClientError::new(
+            StatusCode::BAD_REQUEST,
+            ErrorKind::InvalidRequest,
+            "No Claude account is configured in tcr; Kiro accounts serve only /v1/messages turns \
+             that fit their model. Run `tcr login` to add a Claude account.",
+        )
+        .respond(provider);
     }
     exhausted_response(
         manager,
@@ -8372,6 +8836,7 @@ fn exhausted_response(
             );
         }
         Provider::Codex | Provider::Anthropic => {}
+        Provider::Kiro => {}
     }
     // Bound history is the narrowest scope there is — one account — so it wins over a group.
     let hint = match bound_to {
@@ -8381,6 +8846,43 @@ fn exhausted_response(
     let retry_after = hint.retry_after;
     let advertised_retry_after = advertised_retry_after(&hint);
     match provider {
+        // Kiro: a 503 that names Kiro when the pool has no Kiro account, never a Claude or Codex
+        // answer; a 429 timed by the soonest hold when every Kiro account is held.
+        Provider::Kiro => {
+            if provider_account_count == 0 {
+                tracing::warn!(
+                    provider = provider.as_str(),
+                    "no Kiro account can serve this request"
+                );
+                return ClientError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    ErrorKind::Proxy,
+                    "No usable Kiro account is available in tcr.",
+                )
+                .respond(provider);
+            }
+            tracing::warn!(
+                provider = provider.as_str(),
+                account_count = provider_account_count,
+                retry_after,
+                advertised_retry_after,
+                "returning exhausted 429 to client"
+            );
+            let when = match hint.free_at {
+                Some(at) => format!("The soonest frees at {}.", at_utc(at, now)),
+                None => "No account reports a reset time.".to_string(),
+            };
+            return ClientError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorKind::RateLimit,
+                format!(
+                    "All {provider_account_count} Kiro accounts in tcr are out of credits or \
+                     throttled. {when} Retry in {retry_after}s."
+                ),
+            )
+            .retry_after(advertised_retry_after)
+            .respond(provider);
+        }
         Provider::Codex => {
             let usage_limit = codex_limit_is_quota(&hint);
             tracing::warn!(
@@ -8482,6 +8984,34 @@ fn exhausted_response(
         }
     }
     response
+}
+
+/// A moved Kiro conversation's refusal on its new account ([`kiro::refuses_moved_conversation`]):
+/// the session's pin is dropped and the upstream's answer goes to the client as it came. `None`
+/// when the refusal is some other one.
+fn kiro_moved_refusal(
+    manager: &Manager,
+    session_key: Option<u64>,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<Response> {
+    if !kiro::refuses_moved_conversation(headers, body) {
+        return None;
+    }
+    if let Some(key) = session_key {
+        manager.unpin(key);
+    }
+    tracing::warn!(
+        status = status.as_u16(),
+        "Kiro account refused a conversation moved from another account; returned to the client and unpinned"
+    );
+    Some(build_response(
+        status,
+        headers,
+        Body::from(Bytes::copy_from_slice(body)),
+        ServedBy::PooledAccount,
+    ))
 }
 
 /// The `retry-after` seconds an exhausted 429 puts on the wire.
@@ -8799,6 +9329,8 @@ fn credential_refused_response(
         Provider::Codex => {
             return codex_credential_refused_response(refused);
         }
+        // Kiro: the generic refusal below, which names no provider.
+        Provider::Kiro => {}
         Provider::Anthropic => {}
     }
     let account_list: Vec<String> = refused

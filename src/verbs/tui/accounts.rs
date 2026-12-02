@@ -117,6 +117,8 @@ fn account_name_cell(marker: &str, account: &AccountSnapshot) -> Cell<'static> {
     let (name, plan) = match account.provider {
         Provider::Anthropic => (account.name.clone(), account.plan_label()),
         Provider::Codex => codex_name_cell(&account.name, short_plan(account).as_deref()),
+        // Keeps a trailing `/suffix` whole when the name has one, else cuts at the end.
+        Provider::Kiro => codex_name_cell(&account.name, short_plan(account).as_deref()),
     };
     let text = format!("{marker}{name}");
     match plan {
@@ -194,6 +196,8 @@ fn plan_lacks(account: &AccountSnapshot, window: &str) -> bool {
             .quota_windows
             .as_ref()
             .is_some_and(|windows| !windows.iter().any(|w| w == window)),
+        // The window list is a ChatGPT plan's; Kiro's quota lands in Task 7.
+        Provider::Kiro => false,
     }
 }
 
@@ -290,6 +294,9 @@ pub(super) fn render_accounts_with(
         .position(|&pos| match snapshot.accounts[pos].provider {
             Provider::Anthropic => false,
             Provider::Codex => true,
+            // Kiro rows sort after Codex (`display_order_of`) in the lower section, which
+            // is still titled `codex` until Task 8 gives Kiro a section of its own.
+            Provider::Kiro => true,
         })
         .unwrap_or(order.len());
     let (claude, codex) = order.split_at(first_codex);
@@ -333,6 +340,8 @@ pub(super) fn render_accounts_with(
         under_cursor.is_some_and(|account| match account.provider {
             Provider::Anthropic => false,
             Provider::Codex => true,
+            // In the lower section with the Codex rows, as `first_codex` splits it.
+            Provider::Kiro => true,
         }),
     );
     // The Claude section takes its title, the header and its rows; the Codex section takes
@@ -406,6 +415,8 @@ fn relogin_hint(
     home: Option<&std::path::Path>,
 ) -> Option<Line<'static>> {
     match account.provider {
+        // Kiro: no re-login command to name until `tcr login --from-kiro` (Task 3).
+        Provider::Kiro => return None,
         Provider::Anthropic => return None,
         Provider::Codex => {}
     }
@@ -633,6 +644,8 @@ fn account_row(
                 match account.provider {
                     Provider::Anthropic => Cell::from(bar(account.seven_day_oi)),
                     Provider::Codex => Cell::from(""),
+                    // No Fable bucket on Kiro either.
+                    Provider::Kiro => Cell::from(""),
                 },
                 reqs,
                 input,
@@ -675,6 +688,7 @@ fn account_row(
             match account.provider {
                 Provider::Anthropic => Cell::from(pct(account.seven_day_oi)),
                 Provider::Codex => Cell::from(""),
+                Provider::Kiro => Cell::from(""),
             },
             reqs,
             input,

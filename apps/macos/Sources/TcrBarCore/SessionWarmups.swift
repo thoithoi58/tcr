@@ -28,8 +28,17 @@ public enum SessionWarmup {
     /// below.
     public static let idleThresholdSeconds: TimeInterval = 5 * 60
 
+    /// A warmup is Claude Code's own habit; a Codex or Kiro session never sends one.
+    private static func isClaude(_ provider: Provider) -> Bool {
+        switch provider {
+        case .anthropic: return true
+        case .codex: return false
+        case .kiro: return false
+        }
+    }
+
     public static func isWarmup(_ session: JoinedSession, now: Date) -> Bool {
-        session.session.provider != .codex
+        isClaude(session.session.provider)
             && session.session.requests <= maxRequests
             && session.session.tools.calls == 0
             && now.timeIntervalSince(session.lastSeenAt) > idleThresholdSeconds

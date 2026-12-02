@@ -320,7 +320,9 @@ fn a_reserved_strict_group_still_returns_none_with_a_last_resort_candidate_elsew
         now,
         Some(FABLE_MODEL),
         None,
+        crate::base::provider::Provider::Anthropic,
         "/v1/messages",
+        None,
         None,
         Some("priv"),
     );

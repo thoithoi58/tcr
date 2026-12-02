@@ -129,6 +129,7 @@ fn is_claude_row(row: &tcr_status_wire::AccountStatusRow) -> bool {
         Some(name) => match Provider::from_name(name) {
             Some(Provider::Anthropic) => true,
             Some(Provider::Codex) | None => false,
+            Some(Provider::Kiro) => false,
         },
     }
 }

@@ -34,7 +34,8 @@ public enum NoRequestsBanner {
     public static func totalRequests(_ fleet: Fleet) -> Int? {
         guard fleet.source == .live else { return nil }
         let claude = fleet.accounts.filter { $0.provider == .anthropic }
-        if fleet.holdsCodex, !claude.contains(where: { !$0.disabled }) { return nil }
+        // A Kiro row's requests say nothing about Claude either.
+        if fleet.holdsNonClaudeAccount, !claude.contains(where: { !$0.disabled }) { return nil }
         return claude.reduce(0) { $0 + ($1.requests ?? 0) }
     }
 

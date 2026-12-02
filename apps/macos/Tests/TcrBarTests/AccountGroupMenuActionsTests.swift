@@ -134,6 +134,30 @@ final class AccountGroupMenuActionsTests: XCTestCase {
             parkItems, [.park(title: "Unpark group “orchard” (1 Claude, 1 Codex)", parked: true)])
     }
 
+    /// A Kiro member is counted as Kiro, never as Claude, and a group of Claude and Kiro
+    /// alone spans two providers too.
+    func testParkCountsKiroMembersAsKiro() throws {
+        let kiro = try canonicalRow(
+            "kim@example.com", ["name": "kim@example.com/kiro", "provider": "kiro", "groups": ["orchard"]])
+        let all = try decodeFleet(try canonicalNames.map { try canonicalRow($0) } + [kiro])
+        XCTAssertEqual(
+            try parkTitles(all), ["Park group “orchard” (1 Claude, 1 Codex, 1 Kiro)"])
+
+        let claudeAndKiro = try decodeFleet([try canonicalRow("alice@example.com"), kiro])
+        XCTAssertEqual(try parkTitles(claudeAndKiro), ["Park group “orchard” (1 Claude, 1 Kiro)"])
+    }
+
+    /// The park items alice's orchard submenu holds in `fleet`, by title.
+    private func parkTitles(_ fleet: Fleet) throws -> [String] {
+        let alice = try member("alice@example.com", of: fleet)
+        return AccountActions.groupItems(
+            for: alice, group: "orchard", accounts: fleet.accounts, controlName: nil
+        ).compactMap { item in
+            if case .park(let title, _) = item { return title }
+            return nil
+        }
+    }
+
     /// No Codex request can reach a reserved group, so a Codex row is shown one
     /// disabled, with no copy entry. A Claude row is offered it as today.
     func testAReservedGroupIsListedDisabledForACodexRow() throws {

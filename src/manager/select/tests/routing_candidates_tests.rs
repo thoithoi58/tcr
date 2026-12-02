@@ -50,7 +50,15 @@ fn served(manager: &Manager, now: OffsetDateTime, model: Option<&str>) -> Option
                 && manager
                     .locked_account_for(crate::base::provider::Provider::Anthropic)
                     .is_none())
-            .then(|| manager.select_revalidation(&none, now, model, None, MESSAGES))
+            .then(|| {
+                manager.select_revalidation(
+                    &none,
+                    now,
+                    model,
+                    None,
+                    crate::base::provider::Provider::Anthropic,
+                )
+            })
             .flatten()
         })
 }
@@ -189,7 +197,13 @@ fn routing_reads_what_the_picks_serve() {
             let manager = fleet(case.tune);
             let now = OffsetDateTime::now_utc();
             (case.setup)(&manager, now);
-            let found = manager.routing_candidates(now, model, MESSAGES);
+            let found = manager.routing_candidates(
+                now,
+                model,
+                crate::base::provider::Provider::Anthropic,
+                MESSAGES,
+                None,
+            );
             let name = case.name;
             assert_eq!(
                 (found.pass, found.accounts.as_slice()),
@@ -282,8 +296,20 @@ fn a_routing_read_changes_no_selector_state() {
         let before = selector_state(&read);
         for model in MODELS {
             assert_eq!(
-                read.routing_candidates(now, model, MESSAGES),
-                read.routing_candidates(now, model, MESSAGES),
+                read.routing_candidates(
+                    now,
+                    model,
+                    crate::base::provider::Provider::Anthropic,
+                    MESSAGES,
+                    None
+                ),
+                read.routing_candidates(
+                    now,
+                    model,
+                    crate::base::provider::Provider::Anthropic,
+                    MESSAGES,
+                    None
+                ),
                 "over_threshold={over_threshold}, {model:?}: a read does not change the next read"
             );
         }

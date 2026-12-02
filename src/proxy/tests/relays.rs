@@ -323,12 +323,21 @@ fn every_codex_model_call_uses_the_pool() {
         "/backend-api/codex/alpha/search",
     ] {
         for bearer in [false, true] {
-            assert_eq!(relay_mode(&Method::POST, path, bearer), None, "{path}");
+            assert_eq!(
+                relay_mode(&Method::POST, path, Provider::of_path(path), bearer),
+                None,
+                "{path}"
+            );
         }
         assert!(Provider::Codex.is_inference_path(path), "{path}");
         let descendant = format!("{path}/other");
         assert_eq!(
-            relay_mode(&Method::POST, &descendant, true),
+            relay_mode(
+                &Method::POST,
+                &descendant,
+                Provider::of_path(&descendant),
+                true
+            ),
             Some(RelayMode::ClientCredential)
         );
     }
@@ -338,7 +347,7 @@ fn every_codex_model_call_uses_the_pool() {
         "/backend-api/codex/memories",
     ] {
         assert_eq!(
-            relay_mode(&Method::GET, path, true),
+            relay_mode(&Method::GET, path, Provider::of_path(path), true),
             Some(RelayMode::ClientCredential)
         );
     }
@@ -355,18 +364,23 @@ fn relay_mode_classifies_only_the_bypass_paths() {
         "/v1/sessions/session_abc/archive",
     ] {
         assert_eq!(
-            relay_mode(&Method::POST, path, false),
+            relay_mode(&Method::POST, path, Provider::of_path(path), false),
             Some(RelayMode::ClientCredential),
             "{path} is client-credential"
         );
         assert_eq!(
-            relay_mode(&Method::GET, path, false),
+            relay_mode(&Method::GET, path, Provider::of_path(path), false),
             Some(RelayMode::ClientCredential),
             "{path} is client-credential on GET too"
         );
     }
     assert_eq!(
-        relay_mode(&Method::POST, CLIENT_TOKEN_REFRESH_PATH, false),
+        relay_mode(
+            &Method::POST,
+            CLIENT_TOKEN_REFRESH_PATH,
+            Provider::of_path(CLIENT_TOKEN_REFRESH_PATH),
+            false
+        ),
         Some(RelayMode::Raw)
     );
     for (method, path) in [
@@ -377,7 +391,7 @@ fn relay_mode_classifies_only_the_bypass_paths() {
         (Method::GET, "/"),
     ] {
         assert_eq!(
-            relay_mode(&method, path, false),
+            relay_mode(&method, path, Provider::of_path(path), false),
             None,
             "{method} {path} must take the normal rotation path"
         );
@@ -399,13 +413,18 @@ fn org_scoped_oauth_paths_relay_with_the_client_credential() {
         "/api/oauth/organizations".to_string(),
     ] {
         assert_eq!(
-            relay_mode(&Method::GET, &path, false),
+            relay_mode(&Method::GET, &path, Provider::of_path(&path), false),
             Some(RelayMode::ClientCredential),
             "{path} is bound to the client's own org"
         );
     }
     assert_eq!(
-        relay_mode(&Method::GET, "/api/oauth/organizations_v2", false),
+        relay_mode(
+            &Method::GET,
+            "/api/oauth/organizations_v2",
+            Provider::of_path("/api/oauth/organizations_v2"),
+            false
+        ),
         None,
         "a longer identifier sharing the prefix is a different route"
     );
@@ -433,25 +452,30 @@ fn a_client_bearer_relays_every_non_inference_path() {
         (Method::GET, "/"),
     ] {
         assert_eq!(
-            relay_mode(&method, path, true),
+            relay_mode(&method, path, Provider::of_path(path), true),
             Some(RelayMode::ClientCredential),
             "{method} {path} with a client bearer is the client's own call"
         );
         assert_eq!(
-            relay_mode(&method, path, false),
+            relay_mode(&method, path, Provider::of_path(path), false),
             None,
             "{method} {path} without a bearer still takes the pooled path"
         );
     }
     for path in ["/v1/messages", "/v1/messages/count_tokens"] {
         assert_eq!(
-            relay_mode(&Method::POST, path, true),
+            relay_mode(&Method::POST, path, Provider::of_path(path), true),
             None,
             "{path} spends quota and is pooled even with a client bearer"
         );
     }
     assert_eq!(
-        relay_mode(&Method::POST, CLIENT_TOKEN_REFRESH_PATH, true),
+        relay_mode(
+            &Method::POST,
+            CLIENT_TOKEN_REFRESH_PATH,
+            Provider::of_path(CLIENT_TOKEN_REFRESH_PATH),
+            true
+        ),
         Some(RelayMode::Raw),
         "a bearer does not turn the token refresh into a credentialled relay"
     );
@@ -762,13 +786,18 @@ fn relay_mode_matches_whole_segments_at_both_edges() {
         "/v1/sessions",
     ] {
         assert_eq!(
-            relay_mode(&Method::POST, path, false),
+            relay_mode(&Method::POST, path, Provider::of_path(path), false),
             Some(RelayMode::ClientCredential),
             "the bare {path} is the same route as {path}/"
         );
     }
     assert_eq!(
-        relay_mode(&Method::POST, "/v1/sessions/session_abc/archive", false),
+        relay_mode(
+            &Method::POST,
+            "/v1/sessions/session_abc/archive",
+            Provider::of_path("/v1/sessions/session_abc/archive"),
+            false
+        ),
         Some(RelayMode::ClientCredential),
         "a session sub-path is still client-credential"
     );
@@ -782,7 +811,7 @@ fn relay_mode_matches_whole_segments_at_both_edges() {
         "/v1/sessions_v2",
     ] {
         assert_eq!(
-            relay_mode(&Method::POST, path, false),
+            relay_mode(&Method::POST, path, Provider::of_path(path), false),
             None,
             "{path} only shares a prefix — it is not the route"
         );
@@ -792,13 +821,18 @@ fn relay_mode_matches_whole_segments_at_both_edges() {
     // a client's own credential exchange must never have.
     for path in ["/v1/oauth/token", "/v1/oauth/token/"] {
         assert_eq!(
-            relay_mode(&Method::POST, path, false),
+            relay_mode(&Method::POST, path, Provider::of_path(path), false),
             Some(RelayMode::Raw),
             "{path} is the client's own token exchange"
         );
     }
     assert_eq!(
-        relay_mode(&Method::POST, "/v1/oauth/tokens", false),
+        relay_mode(
+            &Method::POST,
+            "/v1/oauth/tokens",
+            Provider::of_path("/v1/oauth/tokens"),
+            false
+        ),
         None,
         "a longer identifier is not the token endpoint"
     );
@@ -809,19 +843,29 @@ fn relay_mode_matches_whole_segments_at_both_edges() {
 fn the_connector_list_never_takes_a_pooled_token() {
     for method in [Method::GET, Method::POST] {
         assert_eq!(
-            relay_mode(&method, "/v1/mcp_servers", false),
+            relay_mode(
+                &method,
+                "/v1/mcp_servers",
+                Provider::of_path("/v1/mcp_servers"),
+                false
+            ),
             Some(RelayMode::ClientCredential),
             "{method} /v1/mcp_servers must not be re-credentialled"
         );
     }
     assert_eq!(
-        relay_mode(&Method::GET, "/v1/mcp_servers/srv_0123", false),
+        relay_mode(
+            &Method::GET,
+            "/v1/mcp_servers/srv_0123",
+            Provider::of_path("/v1/mcp_servers/srv_0123"),
+            false
+        ),
         Some(RelayMode::ClientCredential),
         "one connector is the same route as the collection"
     );
     for path in ["/v1/mcp_servers_v2", "/v1/mcp_serversX"] {
         assert_eq!(
-            relay_mode(&Method::GET, path, false),
+            relay_mode(&Method::GET, path, Provider::of_path(path), false),
             None,
             "{path} only shares a prefix — it is not the route"
         );

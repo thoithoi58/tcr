@@ -178,9 +178,10 @@ struct AccountCard<Actions: View>: View {
                     }
                 }
                 // A Codex plan that reports no usage window draws no row, and this
-                // one line in its place says so, with its credits. `nil` on every
-                // other card, Claude cards included, which draw nothing here.
-                if let line = CodexCardFacts.noWindowsLine(account) {
+                // one line in its place says so, with its credits; a Kiro login with
+                // no credit meter draws its own line. `nil` on every other card,
+                // Claude cards included, which draw nothing here.
+                if let line = CodexCardFacts.noWindowsLine(account) ?? KiroCardFacts.noMeter(account) {
                     Text(line.text)
                         .font(V4.font(V4.muteSize))
                         .foregroundStyle(Tok.mute)
@@ -472,8 +473,11 @@ struct AccountCard<Actions: View>: View {
     /// where it has one (``CodexCardFacts/stateHelp(_:now:timeZone:home:)``), and
     /// ``Account/stateHelp`` everywhere else, every Claude card included.
     private var stateHelpText: String? {
-        guard account.provider == .codex else { return account.stateHelp }
-        return CodexCardFacts.stateHelp(account, now: now) ?? account.stateHelp
+        switch account.provider {
+        case .anthropic: return account.stateHelp
+        case .codex: return CodexCardFacts.stateHelp(account, now: now) ?? account.stateHelp
+        case .kiro: return KiroCardFacts.stateHelp(account) ?? account.stateHelp
+        }
     }
 
     /// What a window row draws in the tail column. A Claude card keeps
@@ -481,15 +485,21 @@ struct AccountCard<Actions: View>: View {
     /// (``CodexCardFacts/tail(_:window:)``), since its plan is not billed per
     /// request and a dollar figure would be a claim nobody measured.
     private func trailingText(_ tail: Account.CardRowTail, _ window: QuotaWindowSpec) -> String? {
-        guard account.provider == .codex else { return rowTail(tail) }
-        return CodexCardFacts.tail(account, window: window.window)?.text
+        switch account.provider {
+        case .anthropic: return rowTail(tail)
+        case .codex: return CodexCardFacts.tail(account, window: window.window)?.text
+        case .kiro: return KiroCardFacts.tail(account, window: window.window)?.text
+        }
     }
 
     /// The tail's hover: the Claude card's own, or the Codex tail's, which names
     /// the window its tokens were counted in.
     private func trailingHelp(_ tail: Account.CardRowTail, _ window: QuotaWindowSpec) -> String? {
-        guard account.provider == .codex else { return trailingHelp(tail) }
-        return CodexCardFacts.tail(account, window: window.window)?.help
+        switch account.provider {
+        case .anthropic: return trailingHelp(tail)
+        case .codex: return CodexCardFacts.tail(account, window: window.window)?.help
+        case .kiro: return KiroCardFacts.tail(account, window: window.window)?.help
+        }
     }
 
     /// A Claude card's tail hover, by what the tail carries.
@@ -504,18 +514,27 @@ struct AccountCard<Actions: View>: View {
     /// The tail's colour: the Fable figure's own wherever a Claude card draws it,
     /// and the ordinary mute everywhere else, every Codex tail included.
     private func trailingTint(_ tail: Account.CardRowTail) -> Color? {
-        guard account.provider == .codex else { return tail == .fable ? fableTailTint : nil }
-        return nil
+        switch account.provider {
+        case .anthropic: return tail == .fable ? fableTailTint : nil
+        case .codex: return nil
+        case .kiro: return nil
+        }
     }
 
     /// Whether every row reserves the tail column, so all the bars keep one width:
     /// when any row the card draws has a tail.
     private var trailingReserved: Bool {
-        guard account.provider == .codex else {
+        switch account.provider {
+        case .anthropic:
             return account.cardRows.contains { rowTail($0.tail) != nil }
-        }
-        return account.reportedWindows.contains {
-            CodexCardFacts.tail(account, window: $0) != nil
+        case .codex:
+            return account.reportedWindows.contains {
+                CodexCardFacts.tail(account, window: $0) != nil
+            }
+        case .kiro:
+            return account.reportedWindows.contains {
+                KiroCardFacts.tail(account, window: $0) != nil
+            }
         }
     }
 

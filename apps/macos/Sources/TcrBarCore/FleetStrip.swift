@@ -83,10 +83,13 @@ public enum StripSegmentKind: Equatable, Sendable {
         let used: Double?
         if account.reportedWindows.first == .sevenDay {
             used = account.sevenDay
-        } else if account.provider == .codex {
-            used = account.fiveHour ?? account.sevenDay
         } else {
-            used = account.fiveHour
+            switch account.provider {
+            case .anthropic: used = account.fiveHour
+            case .codex: used = account.fiveHour ?? account.sevenDay
+            // A Kiro meter rides the seven-day slot alone.
+            case .kiro: used = account.sevenDay
+            }
         }
         guard let used else { return .off }
         return .room(min(1, max(0, 1 - used)), tone)
@@ -304,10 +307,9 @@ extension Fleet {
     public func accountsTabSectionsByProvider(
         pinning controlName: String? = nil, expandedGroups: Set<String>
     ) -> [ProviderSections]? {
-        guard holdsCodex else { return nil }
-        return [Provider.anthropic, .codex].compactMap { provider in
+        guard holdsNonClaudeAccount else { return nil }
+        return providers.map { provider in
             let rows = accounts.filter { $0.provider == provider }
-            guard !rows.isEmpty else { return nil }
             return ProviderSections(
                 provider: provider,
                 sections: FleetSection.sections(of: rows, provider: provider, pinning: controlName)

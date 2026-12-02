@@ -390,6 +390,7 @@ enum RenderSettings {
     private static func paneEstimate(for tab: SettingsTab, fleet: Fleet) -> CGFloat {
         guard tab == .peers else { return 0 }
         return PeersSettingsPane.estimatedHeight(
+            // Peer copy is Codex-keyed (see PeersSettingsView.holdsCodex).
             trustedMacs: 2, pendingKnocks: 1, advancedOpen: false, holdsCodex: fleet.holdsCodex)
     }
 

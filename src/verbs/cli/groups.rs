@@ -95,6 +95,10 @@ pub(super) fn codex_group_add_notice(target: &Account, group: &str) -> Option<St
             &target.name,
             group,
         )),
+        Provider::Kiro => Some(crate::verbs::provider_guard::kiro_group_add_warning(
+            &target.name,
+            group,
+        )),
     }
 }
 

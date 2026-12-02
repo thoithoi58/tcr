@@ -120,8 +120,11 @@ impl Manager {
     /// here and charges the NEW account's own bucket, which is the intended
     /// behaviour.
     pub async fn throttle_send(&self, path: &str, idx: usize) {
-        let noise_exempt =
-            self.throttle_exempt_noise_enabled() && throttle_exempt(classify_request(path));
+        // Noise is decided by the path alone, so no `x-amz-target` is needed; the provider
+        // is the selected account's, which selection made the request's own.
+        let provider = self.provider(idx).unwrap_or_default();
+        let noise_exempt = self.throttle_exempt_noise_enabled()
+            && throttle_exempt(classify_request(provider, path, None));
 
         let now = crate::now_ms();
         let mut allow_at = now;

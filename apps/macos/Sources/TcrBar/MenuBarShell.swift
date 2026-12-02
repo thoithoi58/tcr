@@ -843,6 +843,7 @@ final class MenuBarShell {
             guard !openingWhenPresenceResolves else { return }
             openingWhenPresenceResolves = true
             Task {
+                // Codex's scan gate; the same read resolves kiro-cli.
                 await codexPresence.refresh(fleetHoldsCodex: poller.state.loadedFleet?.holdsCodex == true)
                 openingWhenPresenceResolves = false
                 openPanel()
@@ -940,6 +941,7 @@ final class MenuBarShell {
         // or a Codex row in the fleet, this tcr is asked once whether it has
         // `tcr login --codex`, so the chooser and a Codex row's Re-login can word
         // their help without starting a process on a click.
+        // Codex-only: the rescan and the `tcr login --codex` probe; Kiro needs neither.
         let fleetHoldsCodex = poller.state.loadedFleet?.holdsCodex == true
         if codexPresence.rescansAtOpen(fleetHoldsCodex: fleetHoldsCodex) {
             Task {
@@ -1010,6 +1012,7 @@ struct FleetPanel: View {
             startServerAtLaunch: $preference.startServerAtLaunch,
             codexPresence: codexPresence.presence,
             resolveCodexPresenceForLogin: {
+                // FleetView adds the fleet's Kiro rows to this presence itself.
                 await codexPresence.resolvedForLogin(
                     fleetHoldsCodex: poller.state.loadedFleet?.holdsCodex == true)
             },

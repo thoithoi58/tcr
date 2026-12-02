@@ -7,6 +7,7 @@ pub(crate) mod cache_file;
 pub mod fan;
 pub mod file_log;
 pub mod heat;
+pub mod incidents;
 pub mod restart;
 pub mod save_gate;
 pub mod session_wire_persist;

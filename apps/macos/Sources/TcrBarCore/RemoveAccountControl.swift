@@ -55,17 +55,27 @@ public enum RemoveAccountCommand {
         let message = "Delete account “\(account.name)”?"
         let leaves =
             "The account stops serving at once and leaves this list. No restart is needed."
-        guard account.provider == .codex else {
+        switch account.provider {
+        case .anthropic:
             return DeleteConfirmation(
                 message: message,
                 informative: "This removes “\(account.name)” and its saved credentials from "
                     + "the config. It is not reversible from here: getting it back means "
                     + "running `tcr login` again from scratch.\n\n" + leaves)
+        case .kiro:
+            return DeleteConfirmation(
+                message: message,
+                informative: "This removes “\(account.name)” and its saved login from the "
+                    + "config. It is not reversible from here: getting it back means running "
+                    + "`tcr login --from-kiro` again. kiro-cli's own login is not touched.\n\n"
+                    + leaves)
+        case .codex: break
         }
         var informative =
             "This removes “\(account.name)” and its saved login from the config. It is not "
             + "reversible from here: getting it back means signing it in again (Add account… "
             + "› Codex account…). The codex CLI's own login is not touched.\n\n" + leaves
+        // The last-Codex warning is about Codex's chatgpt.com tunnel alone.
         let anotherCodex = accounts.contains {
             $0.provider == .codex && $0.name != account.name && !deleted.contains($0.name)
         }

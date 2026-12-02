@@ -95,7 +95,8 @@ extension SummaryLine {
     /// a line of its own, always drawn, and that line's tooltip says what the
     /// Codex figure is.
     static func accounts(_ fleet: Fleet) -> SummaryLine? {
-        if fleet.holdsCodex {
+        // Kiro too: its rows must not fold into Claude's figures, nor read `$0.00 today` alone.
+        if fleet.holdsNonClaudeAccount {
             guard let lines = AccountsSummary.lines(fleet) else { return nil }
             return SummaryLine(
                 lines: lines.map { $0.map { Run($0) } },

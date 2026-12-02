@@ -83,16 +83,20 @@ impl Manager {
         clippy::too_many_arguments,
         reason = "the per-request selection inputs, each read by a different gate"
     )]
-    pub fn select_with_group(
+    pub fn select_with_group<'a>(
         &self,
         tried: &HashSet<usize>,
         now: OffsetDateTime,
         model: Option<&str>,
         affinity: Option<u64>,
+        provider_ask: impl Into<crate::base::provider::ProviderAsk<'a>>,
         path: &str,
+        target: Option<&str>,
         conn_key: Option<u64>,
         group: Option<&str>,
     ) -> Option<usize> {
+        let provider_ask = provider_ask.into();
+        let provider = provider_ask.provider;
         // Live-reload group membership/settings before anything below reads them —
         // see `Self::reload_groups_if_changed`'s doc. Cheap no-op when the config
         // file's mtime has not moved since the last check.
@@ -108,14 +112,13 @@ impl Manager {
         // pick's own comment for what strictness means and for the two
         // carve-outs.
         let strict_group = group.filter(|g| groups.is_strict(g));
-        // THE PROVIDER THIS REQUEST BELONGS TO, decided by its path (see
-        // `crate::base::provider`'s module doc for why path and not host). Computed
-        // here, above the hard lock, for the same reason `strict_group` is: the
-        // lock returns before `eligible` is ever asked, so it has to ask this
-        // itself. Every account this call returns is of this provider:
-        // `eligible` refuses any other first, and each door below that does
-        // not go through `eligible` checks it on its own.
-        let provider = crate::base::provider::Provider::of_path(path);
+        // `provider` IS THE PROVIDER THIS REQUEST BELONGS TO, the one `handle` decided
+        // (`Provider::of_request`: its `x-amz-target`, else its path; see
+        // `crate::base::provider`'s module doc for why not host). Read here, above the
+        // hard lock, for the same reason `strict_group` is: the lock returns before
+        // `eligible` is ever asked, so it has to ask this itself. Every account this
+        // call returns is of this provider: `eligible` refuses any other first, and
+        // each door below that does not go through `eligible` checks it on its own.
 
         // A strict Codex peer exit is a configuration block, not an upstream failure.
         // Exclude it before locks, affinity and pool picks can select that account.
@@ -176,7 +179,7 @@ impl Manager {
         // twice below: the routing overlay (control-preferred / noise) after the
         // affinity fast-path, and the pool-pick exclusion (inference must never
         // land on the control account) inside the normal pick.
-        let request_class = classify_request(path);
+        let request_class = classify_request(provider, path, target);
 
         // Set (to the OLD pin index) for the four per-REQUEST failures that DIVERT —
         // the pin is paced out, it cannot serve this request's model class, it is
@@ -249,7 +252,11 @@ impl Manager {
                 // the session it belongs to is warm.
                 let other_provider = {
                     let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
-                    accounts.get(idx).is_some_and(|a| a.provider != provider)
+                    // Size-blind: a pin too small for this request is re-keyed by
+                    // `account_hard_ok` below instead of diverted.
+                    accounts
+                        .get(idx)
+                        .is_some_and(|a| !Self::serves(a, &provider_ask.any_size()))
                 };
                 // A STRICT GROUP ASK OUTRANKS AN EXISTING PIN, and once it
                 // did not.
@@ -314,6 +321,7 @@ impl Manager {
                     if accounts.get(idx).is_some_and(|a| {
                         Self::account_hard_ok(
                             a,
+                            &provider_ask,
                             now_ms,
                             group,
                             &groups.reserved,
@@ -364,7 +372,7 @@ impl Manager {
                                 now,
                                 now_ms,
                                 is_fable,
-                                provider,
+                                &provider_ask,
                                 None,  // no group PREFERENCE — honouring an existing pin
                                 group, // but reservation is not a preference — real ask
                                 &groups.reserved,
@@ -421,7 +429,7 @@ impl Manager {
                                         now,
                                         now_ms,
                                         is_fable,
-                                        provider,
+                                        &provider_ask,
                                         // `strict_group`, not `None`: the fourth door out of a
                                         // strict group, and the one that returns from inside the
                                         // affinity fast path. A migration target is a NEW pin, not
@@ -527,6 +535,7 @@ impl Manager {
                             let account_alive = accounts.get(idx).is_some_and(|a| {
                                 Self::account_hard_ok(
                                     a,
+                                    &provider_ask,
                                     now_ms,
                                     group,
                                     &groups.reserved,
@@ -606,7 +615,7 @@ impl Manager {
                                                 now,
                                                 now_ms,
                                                 is_fable,
-                                                provider,
+                                                &provider_ask,
                                                 None,
                                                 group,
                                                 &groups.reserved,
@@ -753,7 +762,7 @@ impl Manager {
                                     now,
                                     now_ms,
                                     is_fable,
-                                    provider,
+                                    &provider_ask,
                                     // `strict_group`, not `None`: a GROUP-scoped lease
                                     // carries no `tried` seeding the way an account-set
                                     // scope does, so for it `strict_group` is the whole
@@ -811,7 +820,7 @@ impl Manager {
                                 // (`assemble` ignores a Codex one), and every
                                 // `/backend-api/` path but the inference one classifies
                                 // as control-preferred.
-                                a.provider == provider
+                                Self::serves(a, &provider_ask)
                                     && Self::control_eligible(a, now_ms)
                                     && strict_group
                                         .is_none_or(|g| a.groups.iter().any(|carried| carried == g))
@@ -876,7 +885,7 @@ impl Manager {
                             now,
                             now_ms,
                             is_fable,
-                            provider,
+                            &provider_ask,
                             // `strict_group`, not `None`: the second door out
                             // of a strict group, and the one the fast-path fix
                             // above would otherwise leave open. Stickiness
@@ -966,7 +975,7 @@ impl Manager {
                 now,
                 now_ms,
                 is_fable,
-                provider,
+                provider_ask,
                 group,
                 groups: &groups,
                 // A lock returned above, before the pool.
@@ -1040,7 +1049,7 @@ impl Manager {
                         now,
                         now_ms,
                         is_fable,
-                        provider,
+                        &provider_ask,
                         g,
                         &groups.reserved,
                         &groups.parked,
@@ -1071,7 +1080,7 @@ impl Manager {
                                 now,
                                 now_ms,
                                 is_fable,
-                                provider,
+                                &provider_ask,
                                 g,
                                 &groups.reserved,
                                 &groups.parked,

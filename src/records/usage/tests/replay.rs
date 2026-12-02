@@ -741,3 +741,28 @@ fn a_uuid_resolves_to_its_own_account_or_to_nobody() {
 
     std::fs::remove_dir_all(&dir).log_debug("removing a test directory");
 }
+
+/// The weekly accumulator is Codex's: a Kiro record never reaches it, and a Kiro account
+/// does not make a fleet replay and keep a week of files the way a Codex one does.
+#[test]
+fn a_kiro_record_never_reaches_the_codex_week() {
+    let tracker = tracker();
+    let now = 1_800_000_000_000;
+    tracker.record_in_memory(
+        1,
+        &UsageRecord {
+            provider: Provider::Kiro,
+            ..record(now - 2 * 86_400_000, "claude-sonnet-4.5", 100)
+        },
+    );
+    let week = tracker
+        .seven_day_window(1, now, now + 86_400_000, WEEK_MS)
+        .expect("a week");
+    assert_eq!(week.totals.requests, 0);
+
+    let kiro = LedgerAccount {
+        provider: Provider::Kiro,
+        ..named("alice@example.com/kiro")
+    };
+    assert!(!holds_codex(&[kiro]));
+}

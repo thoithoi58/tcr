@@ -16,6 +16,8 @@ mod control;
 mod gates;
 mod group_policy;
 mod keep_warm;
+mod kiro;
+mod kiro_claude;
 mod migration;
 mod pacing;
 mod persistence;
@@ -130,6 +132,7 @@ impl UsageProber for ScriptedProber {
                     extra_usage_usd: None,
                     codex: None,
                     claude_resets: None,
+                    kiro: None,
                 })
             } else {
                 Err(ProbeError {

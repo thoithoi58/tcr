@@ -136,10 +136,12 @@ public struct JoinedSession: Identifiable, Equatable, Sendable {
     /// the rollout file joined to it gives its project, not its activity. So a Codex session
     /// is never "idle" or "waiting on you": its row says how long ago it was last seen.
     public var activity: SessionActivity {
-        if session.provider == .codex {
-            return session.tools.running.isEmpty ? .unknown : .busy
+        switch session.provider {
+        case .anthropic: return SessionActivity(rawStatus: file?.status)
+        case .codex: return session.tools.running.isEmpty ? .unknown : .busy
+        // kiro-cli writes no session file tcr reads either.
+        case .kiro: return session.tools.running.isEmpty ? .unknown : .busy
         }
-        return SessionActivity(rawStatus: file?.status)
     }
 
     public var lastSeenAt: Date { Date(timeIntervalSince1970: Double(session.lastSeenMs) / 1000) }

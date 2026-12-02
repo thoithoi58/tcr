@@ -353,11 +353,11 @@ impl FallbackProvider for PeerLeaseProvider {
     /// `None`, which costs the caller only the next rung of the ladder.
     fn try_serve<'a>(&'a self, ask: &'a Ask<'a>) -> BoxFuture<'a, Option<Response>> {
         Box::pin(async move {
-            if !serve::serve_is_allowed_for_path(ask.path) {
+            if !serve::serve_is_allowed_for_path(ask.provider(), ask.path) {
                 tracing::debug!(
                     path = ask.path,
                     "not relaying {}, falling back to the local path",
-                    serve::refused_path_kind(ask.path)
+                    serve::refused_path_kind(ask.provider(), ask.path)
                 );
                 return None;
             }

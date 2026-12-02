@@ -126,7 +126,8 @@ struct GeneralSettingsPane: View {
     /// The route the running proxy reports for Codex. It is the same on every Codex
     /// row, so the first that carries one is read; `nil` until the server says.
     private func codexRoute(in fleet: Fleet) -> CodexRoute? {
-        fleet.accounts.lazy.filter { $0.provider == .codex }.compactMap(\.codexRoute).first
+        // Codex's route only; Kiro rows carry none.
+        return fleet.accounts.lazy.filter { $0.provider == .codex }.compactMap(\.codexRoute).first
     }
 
     var body: some View {
@@ -246,6 +247,7 @@ struct GeneralSettingsPane: View {
     }
 
     private func confirmRestart() {
+        // Names Codex sessions; Kiro conversations are pinned too, not yet named here.
         confirmProxyRestart(
             server: server, holdsCodex: poller.state.loadedFleet?.holdsCodex == true)
     }
@@ -299,11 +301,11 @@ struct MenuBarSettingsPane: View {
         self.cupPoolPreference = dependencies.cupPoolPreference
     }
 
-    /// A fleet holding both Claude and Codex accounts: the count beside the cup
+    /// A fleet holding accounts of more than one provider: the count beside the cup
     /// has one part per pool, and the cup can be told which pool to follow.
     /// Every other fleet keeps this section exactly as it was.
-    private var holdsBothProviders: Bool {
-        poller.state.loadedFleet?.holdsBothProviders == true
+    private var holdsMultipleProviders: Bool {
+        poller.state.loadedFleet?.holdsMultipleProviders == true
     }
 
     var body: some View {
@@ -315,7 +317,7 @@ struct MenuBarSettingsPane: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Show the ready count beside the icon")
                         Text(
-                            holdsBothProviders
+                            holdsMultipleProviders
                                 ? MenuBarCupPool.mixedCountsCaption
                                 : "The icon's lit rays already show capacity; this spells it out "
                                     + "as \u{201c}9/13\u{201d}, in tabular digits."
@@ -324,9 +326,12 @@ struct MenuBarSettingsPane: View {
                     }
                 }
                 .toggleStyle(.switch)
-                if holdsBothProviders {
+                if holdsMultipleProviders {
                     Picker(selection: $cupPoolPreference.pool) {
-                        ForEach(MenuBarCupPool.allCases, id: \.self) { pool in
+                        ForEach(
+                            MenuBarCupPool.choices(for: poller.state.loadedFleet?.providers ?? []),
+                            id: \.self
+                        ) { pool in
                             Text(pool.title).tag(pool)
                         }
                     } label: {
@@ -419,6 +424,7 @@ struct GroupsRotationSettingsPane: View {
     /// "Claude accounts only" under the four rotation rows that only Claude
     /// accounts follow, on a fleet holding a Codex account; nothing on any other.
     private var claudeOnlyScope: String? {
+        // Whether Kiro rows follow these four rows is unverified, so the note keeps Codex's rule.
         poller.state.loadedFleet?.holdsCodex == true ? CodexSignInCopy.rotationScope : nil
     }
 
@@ -632,12 +638,11 @@ struct GroupsRotationSettingsPane: View {
                     : "Only sessions tagged with this group route here. \(readOnlyHint)")
 
             HStack(spacing: 6) {
-                // Each provider counted in a group with a Codex member; the header
-                // above keeps the total.
+                // Each provider counted in a group with a Codex or Kiro member; the
+                // header above keeps the total.
                 Text(
-                    group.codexMemberCount > 0
-                        ? CodexSignInCopy.groupMembers(
-                            claude: group.claudeMemberCount, codex: group.codexMemberCount)
+                    group.codexMemberCount > 0 || group.kiroMemberCount > 0
+                        ? "Members: \(group.membersByProvider)"
                         : "Members: \(group.memberCount)"
                 ).monospacedDigit()
                 Spacer()
@@ -817,6 +822,7 @@ struct GroupsRotationSettingsPane: View {
                 .opacity(showButtons ? 1 : 0)
                 .disabled(!showButtons)
             Button("Restart proxy") {
+                // Names Codex sessions; Kiro conversations are pinned too, not yet named here.
                 confirmProxyRestart(
                     server: dependencies.server,
                     holdsCodex: poller.state.loadedFleet?.holdsCodex == true)
@@ -850,6 +856,7 @@ struct UpdatesSettingsPane: View {
     /// Only a loaded fleet holding a Codex account asks about the command-line tcr:
     /// one that predates Codex accounts cannot read such a config. A poll that first
     /// loads a Codex row asks again.
+    /// Codex-only: whether the PATH tcr predates Codex accounts; Kiro has no such check.
     private var holdsCodex: Bool {
         poller.state.loadedFleet?.holdsCodex == true
     }

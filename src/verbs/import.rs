@@ -769,6 +769,16 @@ fn cli_proxy_api_entry(place: String, text: &str) -> Option<Found> {
                 file.organization_name,
             ),
         },
+        // Kiro is never read from an import file (`kind` is claude or codex); refuse if it were.
+        Provider::Kiro => {
+            return Some(Found::skipped(
+                source,
+                place,
+                Some(provider),
+                email,
+                "Kiro import is not supported",
+            ));
+        }
         Provider::Codex => {
             let mut login = crate::clients::codex_login::login_from_tokens(
                 file.id_token.as_deref(),
@@ -813,6 +823,7 @@ fn lines(found: &[Found], verdicts: &[Verdict]) -> Vec<String> {
             let provider = match found.provider {
                 Some(Provider::Anthropic) => "claude",
                 Some(Provider::Codex) => "codex",
+                Some(Provider::Kiro) => "kiro",
                 None => "-",
             };
             let email = found.email.as_deref().unwrap_or("-").to_string();

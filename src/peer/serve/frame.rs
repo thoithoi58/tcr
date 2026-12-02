@@ -161,7 +161,7 @@ pub fn serve_request_from(
     lease_id: u128,
     request_id: u128,
 ) -> Result<ServeRequest> {
-    if !serve_is_allowed_for_path(ask.path) {
+    if !serve_is_allowed_for_path(ask.provider(), ask.path) {
         bail!(
             "peer serve: {} is a path a relay must never carry, so no frame is built for it",
             ask.path

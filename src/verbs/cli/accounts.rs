@@ -170,6 +170,16 @@ pub(super) fn priority_message(
             }
             PriorityArg::N(_) => plain(),
         },
+        // `priority_value` moves a Kiro row within the Kiro rows, so the line says so.
+        Provider::Kiro => match arg {
+            PriorityArg::First => {
+                format!("Set priority of '{name}' to {value}, the front of the Kiro rotation.")
+            }
+            PriorityArg::Last => {
+                format!("Set priority of '{name}' to {value}, the back of the Kiro rotation.")
+            }
+            PriorityArg::N(_) => plain(),
+        },
     }
 }
 
@@ -359,6 +369,11 @@ pub(super) fn write_control_account(
             Provider::Codex => bail!(
                 "{} Nothing was changed.",
                 crate::manager::codex_control_refusal(&account.name)
+            ),
+            // Boot ignores a Kiro `controlAccount` too (`Manager` construction).
+            Provider::Kiro => bail!(
+                "{} Nothing was changed.",
+                crate::manager::kiro_control_refusal(&account.name)
             ),
         }
     }

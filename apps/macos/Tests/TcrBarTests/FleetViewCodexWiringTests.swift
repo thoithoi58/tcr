@@ -1,5 +1,7 @@
 import XCTest
 
+@testable import TcrBarCore
+
 /// The panel's Codex sign-in and repair wiring, read from the source.
 ///
 /// The test target links `TcrBarCore` alone, so `FleetView` and the menu-bar shell cannot
@@ -17,7 +19,8 @@ final class FleetViewCodexWiringTests: XCTestCase {
     func testTheReloginEntryPointsRunTheRowsOwnRequest() throws {
         let source = try source(fleetView)
         XCTAssertTrue(
-            source.contains("beginLogin(account.reloginRequest)"),
+            source.contains("guard let request = account.reloginRequest else { return }")
+                && source.contains("beginLogin(request)"),
             "Re-login no longer runs the row's own request, so a Codex row would start a "
                 + "Claude sign-in")
         for gone in ["beginLogin(reloggingIn:", "LoginSession(account:"] {
@@ -41,7 +44,7 @@ final class FleetViewCodexWiringTests: XCTestCase {
         }
     }
 
-    /// Add account… opens the chooser only on evidence of codex, and otherwise starts the
+    /// Add account… opens the chooser only on evidence of codex (or Kiro), and otherwise starts the
     /// Claude sign-in exactly as it did. The chooser's links and the missing-codex picker
     /// are wired.
     func testAddAccountOffersCodexOnlyOnEvidence() throws {
@@ -49,7 +52,7 @@ final class FleetViewCodexWiringTests: XCTestCase {
         let add = try slice(
             source, from: "private func addAccount() {", to: "private func reloginAccount(")
         for call in [
-            "presence.isPresent", "await resolveCodexPresenceForLogin()", "phase: .choosing",
+            "presence.offersChooser", "await resolveCodexPresenceForLogin()", "phase: .choosing",
             "LoginCapability.probeCodex(executable:",
             "beginLogin(.claude(account: nil))",
         ] {
@@ -221,6 +224,48 @@ final class FleetViewCodexWiringTests: XCTestCase {
         XCTAssertTrue(
             source.contains("Button(\"Redeem reset\")"),
             "the account menu must offer reset redemption")
+    }
+
+    /// Add account… opens the chooser on a Mac with Kiro and no codex at all: a fleet that
+    /// holds a Kiro account, or `kiro-cli` on the same PATH search the codex lookup uses.
+    /// The chooser offers the Kiro import, which runs `tcr login --from-kiro`.
+    func testChooserOffersKiroWithoutCodex() throws {
+        XCTAssertEqual(LoginPhase.firstPhase(for: CodexPresence(fleetHoldsKiro: true)), .choosing)
+        XCTAssertEqual(
+            LoginPhase.firstPhase(for: CodexPresence(kiroExecutable: "/opt/homebrew/bin/kiro-cli")),
+            .choosing)
+        XCTAssertEqual(LoginPhase.firstPhase(for: .absent), .opening)
+
+        let recorder = CodexProbeRecorder(executables: ["/usr/bin/kiro-cli"])
+        let found = CodexPresence.resolveKiroCLI(
+            environment: ["PATH": "/custom/bin:/usr/bin"], home: "/Users/example",
+            probe: recorder.probe)
+        XCTAssertEqual(found, "/usr/bin/kiro-cli")
+        XCTAssertEqual(recorder.executables.first, "/custom/bin/kiro-cli", "PATH is asked first")
+        XCTAssertNil(
+            CodexPresence.resolveKiroCLI(
+                environment: ["PATH": "/usr/bin"], home: "/Users/example",
+                probe: CodexProbeRecorder().probe))
+
+        let source = try source(fleetView)
+        let add = try slice(
+            source, from: "private func addAccount() {", to: "private func reloginAccount(")
+        for call in ["presence.offersChooser", "presence.fleetHoldsKiro = "] {
+            XCTAssertTrue(
+                add.contains(call),
+                "addAccount lost \(call): a Mac with Kiro and no codex would get no chooser")
+        }
+        XCTAssertTrue(
+            source.contains("presence.fleetHoldsKiro = fleet.holdsKiro"),
+            "the panel no longer counts the fleet's Kiro rows as evidence")
+        let sheet = try self.source("apps/macos/Sources/TcrBar/LoginSheet.swift")
+        XCTAssertTrue(
+            sheet.contains("onChoose(.kiroImport(account: nil))"),
+            "the chooser no longer offers the Kiro import")
+        XCTAssertTrue(
+            try self.source("apps/macos/Sources/TcrBarCore/CodexPresence.swift")
+                .contains("presence.kiroExecutable = CodexPresence.resolveKiroCLI()"),
+            "the live resolver no longer looks for kiro-cli on this Mac")
     }
 
     // MARK: - Source helpers

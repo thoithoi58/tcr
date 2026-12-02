@@ -161,13 +161,14 @@ final class GroupSummaryTests: XCTestCase {
         XCTAssertEqual(orchard.memberCount, 2)
         XCTAssertEqual(orchard.codexMemberCount, 1)
         XCTAssertEqual(orchard.claudeMemberCount, 1)
-        XCTAssertTrue(orchard.spansBothProviders)
+        XCTAssertTrue(orchard.spansMultipleProviders)
+        XCTAssertEqual(orchard.membersByProvider, "1 Claude, 1 Codex")
 
         let research = try XCTUnwrap(groups.first { $0.name == "research" })
         XCTAssertEqual(research.memberCount, 1)
         XCTAssertEqual(research.codexMemberCount, 1)
         XCTAssertEqual(research.claudeMemberCount, 0)
-        XCTAssertFalse(research.spansBothProviders)
+        XCTAssertFalse(research.spansMultipleProviders)
 
         let claudeOnly = GroupSummary.summarize(
             try decodeFleet([try canonicalRow("alice@example.com")]).accounts)

@@ -102,6 +102,8 @@ impl Manager {
         let probe = crate::base::identity::probe(provider, name, account_uuid, org_uuid, org_name);
         let sync_pending = match provider {
             crate::base::provider::Provider::Anthropic => None,
+            // Codex-only: the codex CLI sync marker.
+            crate::base::provider::Provider::Kiro => None,
             crate::base::provider::Provider::Codex => {
                 let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
                 accounts

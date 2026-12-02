@@ -235,6 +235,44 @@ TcrBar's, update TcrBar. The check never warns about the `tcr` running it, and s
 that does not answer within five seconds or whose version it cannot read, so a missing warning
 is not proof that every `tcr` is current: a `tcr` anywhere else is not looked for.
 
+## A Kiro account says it needs sign-in
+
+Kiro rows serve `kiro-cli`, which you point at the proxy with three settings
+([`cli.md`](cli.md#--from-kiro-importing-the-login-kiro-cli-already-has) has the commands, and the
+`--delete` that reverts them). Three things follow.
+
+**tcr down means kiro-cli down.** With the settings in place every kiro-cli call goes to
+`127.0.0.1:3456`, so while the proxy is stopped, or restarting, those calls fail. Delete the three
+settings to use kiro-cli directly again.
+
+**An expired login.** tcr refreshes a Kiro access token itself, against AWS SSO OIDC, with the
+client kiro-cli registered. When AWS rejects that refresh (`invalid_grant`, `expired_token`,
+`invalid_client` or a 401) the row goes to `LOGIN` and its `loginError` in `tcr status --json`
+reads `Kiro sign-in expired — run kiro-cli login, then tcr login --from-kiro`. Run those two
+commands. tcr has no sign-in of its own for Kiro, and `tcr login --account` refuses a Kiro row.
+tcr does not write a refreshed token back to kiro-cli's database, so the two logins can drift apart.
+
+**No credit meter.** A company (IAM Identity Center) login may report no credit meter. The card
+says `No credit meter for this login`, and the account is served while it answers, with no
+figure to hold it to. That is not a failure.
+
+**Claude Code answered from an older model.** With `kiroServesClaude` on, a Kiro account can serve
+Claude Code, and `message.model` is then the Kiro model id that answered, such as `claude-opus-4.5`
+for an Opus ask, which may be older than the one requested. It is not a failure, and a request too
+large for that model's input limit goes to Anthropic instead
+([`cli.md`](cli.md#claude-code-on-a-kiro-account)). To stop it, set `kiroServesClaude` to `false` or
+remove it, then restart.
+
+**`No Claude account is configured in tcr; Kiro accounts serve only /v1/messages turns that fit
+their model.`** A 400 from a pool whose only accounts are Kiro's, for a request no Kiro account can
+take: `count_tokens`, any other path, a turn asking for web search, or a turn too large for the
+model. Waiting does not help; add a Claude account with `tcr login`.
+
+**A test on another port reached the main proxy.** Claude Code's `~/.claude/settings.json`
+`env.ANTHROPIC_BASE_URL` takes precedence over the shell variable, so `ANTHROPIC_BASE_URL=... claude`
+can silently go to the proxy on `:3456`. To point one run elsewhere, pass it in settings:
+`claude --settings '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:<port>"}}'`.
+
 ## `tcr login --codex` cannot find codex
 
 ```

@@ -22,6 +22,7 @@ public enum TokenCommand {
         switch account.provider {
         case .anthropic: return "Copy Access Token"
         case .codex: return "Copy ChatGPT Access Token"
+        case .kiro: return "Copy Kiro Access Token"
         }
     }
 
@@ -36,6 +37,9 @@ public enum TokenCommand {
         case .codex:
             return "Copies this account's ChatGPT bearer. It works only with the account's "
                 + "chatgpt-account-id header, which the codex CLI sends for you."
+        case .kiro:
+            return "Copies this account's Kiro bearer. Requests also need the account's "
+                + "profile ARN in the body, which kiro-cli sends for you."
         }
     }
 

@@ -129,7 +129,7 @@ final class NoRequestsBannerTests: XCTestCase {
 
     /// The shim never compiles the app target, so this pins the one call that
     /// chooses the sentence: the panel names Claude exactly when the fleet holds
-    /// a Codex account.
+    /// a Codex or Kiro account.
     func testThePanelNamesClaudeWhenTheFleetHoldsCodex() throws {
         let fleetView = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()  // this file -> TcrBarTests
@@ -148,8 +148,8 @@ final class NoRequestsBannerTests: XCTestCase {
         }
         let body = contents[start.upperBound..<end.lowerBound]
         XCTAssertTrue(
-            body.contains("namesClaude: fleet.holdsCodex"),
-            "noRequestsBannerText no longer names Claude beside Codex: \(body)")
+            body.contains("namesClaude: fleet.holdsNonClaudeAccount"),
+            "noRequestsBannerText no longer names Claude beside Codex or Kiro: \(body)")
     }
 
     // MARK: - fixture

@@ -134,6 +134,7 @@ fn one_cursor_marker_per_provider() {
     snapshot.current_by_provider = crate::records::stats::CurrentByProvider {
         anthropic: Some(2),
         codex: Some(3),
+        kiro: None,
     };
     snapshot.current = Some(3);
     let rows = buffer_rows(&accounts_buffer(&snapshot, FULL_LAYOUT_MIN_WIDTH, 12, 0));
@@ -320,4 +321,24 @@ fn relogin_hint_keeps_name_and_command() {
     );
     let on_alice = bottom(&draw(&mixed, 110, height, 0));
     assert!(!on_alice.contains("needs re-login"), "{on_alice}");
+}
+
+/// A Kiro row is not a ChatGPT plan: the Codex slot's window list never draws `none` on it,
+/// and a signed-out one is never told to run Codex's login (Kiro's lands in Task 3).
+#[test]
+fn a_kiro_row_reads_no_codex_plan_windows_or_login_hint() {
+    let mut kiro = snap_gate("alice@example.com/kiro", GateReason::Login, None);
+    kiro.provider = Provider::Kiro;
+    kiro.codex.quota_windows = Some(vec![]);
+    let snapshot = snapshot_of(vec![kiro]);
+    let rows = buffer_rows(&accounts_buffer(
+        &snapshot,
+        FULL_LAYOUT_MIN_WIDTH,
+        3 + ACCOUNTS_CHROME,
+        0,
+    ));
+    let (_, row) = row_holding(&rows, "alice@");
+    assert!(!row.contains("none"), "{row}");
+    let bottom = rows.last().expect("the pane has rows");
+    assert!(!bottom.contains("tcr login --codex"), "{bottom}");
 }

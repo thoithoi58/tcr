@@ -24,6 +24,49 @@ pub enum Provider {
     #[default]
     Anthropic,
     Codex,
+    Kiro,
+}
+
+/// What a request asks of the picker: its provider, and for a Claude request a Kiro row may
+/// bridge, what that row must offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderAsk<'a> {
+    pub provider: Provider,
+    /// `Some` only for an Anthropic `/v1/messages` request while `kiroServesClaude` is on.
+    pub claude_on_kiro: Option<ClaudeOnKiro<'a>>,
+}
+
+/// A Claude request a Kiro row may serve: the requested model, whose family the row must offer,
+/// and the request's estimated input size, which that model must accept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaudeOnKiro<'a> {
+    pub model: &'a str,
+    pub est_input_tokens: u64,
+}
+
+impl ProviderAsk<'_> {
+    /// The same ask with no input size: whether a row could answer this conversation at all.
+    /// A pin too small for one request re-keys rather than diverts, since the conversation only
+    /// grows.
+    #[must_use]
+    pub fn any_size(self) -> Self {
+        Self {
+            claude_on_kiro: self.claude_on_kiro.map(|claude| ClaudeOnKiro {
+                est_input_tokens: 0,
+                ..claude
+            }),
+            ..self
+        }
+    }
+}
+
+impl From<Provider> for ProviderAsk<'_> {
+    fn from(provider: Provider) -> Self {
+        Self {
+            provider,
+            claude_on_kiro: None,
+        }
+    }
 }
 
 /// The host Codex's inference and backend calls go to by default. A ChatGPT login whose workspace
@@ -58,12 +101,55 @@ pub const CODEX_SESSION_HEADER: &str = "session-id";
 /// The quota probe (`backend-client/src/client/rate_limit_resets.rs:127`). No inference, no cost.
 pub const CODEX_USAGE_PATH: &str = "/backend-api/wham/usage";
 
+/// Every Kiro call is `POST /`; the operation is named by this header (AWS JSON 1.0 protocol).
+pub const KIRO_TARGET_HEADER: &str = "x-amz-target";
+/// The three service namespaces kiro-cli's `x-amz-target` values start with. A foreign AWS
+/// target (`DynamoDB_20120810.GetItem`) matches none and is not Kiro.
+pub const KIRO_TARGET_PREFIXES: [&str; 3] = [
+    "AmazonCodeWhispererStreamingService.",
+    "AmazonCodeWhispererService.",
+    "KiroControlPlaneBearerService.",
+];
+/// The inference operation, the one Kiro call tcr re-credentials as chat.
+pub const KIRO_CHAT_TARGET: &str = "AmazonCodeWhispererStreamingService.GenerateAssistantResponse";
+/// The telemetry operation; it goes to a different host than the rest.
+pub const KIRO_TELEMETRY_TARGET: &str = "AmazonCodeWhispererService.SendTelemetryEvent";
+
+/// The `x-amz-target` value of a request, if it is valid UTF-8 and present.
+pub fn kiro_target(headers: &hyper::header::HeaderMap) -> Option<&str> {
+    headers.get(KIRO_TARGET_HEADER)?.to_str().ok()
+}
+
+/// The host a Kiro call with `x-amz-target` `target` goes to in `region`: streaming calls to
+/// `runtime`, telemetry to `q.<region>.amazonaws.com`, every other call to `management`.
+pub fn kiro_host(target: &str, region: &str) -> String {
+    if target.starts_with(KIRO_TARGET_PREFIXES[0]) {
+        format!("runtime.{region}.kiro.dev")
+    } else if target == KIRO_TELEMETRY_TARGET {
+        format!("q.{region}.amazonaws.com")
+    } else {
+        format!("management.{region}.kiro.dev")
+    }
+}
+
+/// The region of a profile ARN (`arn:aws:codewhisperer:<region>:<account>:profile/<id>`), its
+/// 4th `:` field; `None` when that field is missing, empty, or not a bare region name (it is
+/// spliced into a host, so a `.` or `/` could name another one).
+pub fn kiro_arn_region(arn: &str) -> Option<&str> {
+    arn.split(':').nth(3).filter(|region| {
+        !region.is_empty()
+            && region
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
 impl Provider {
     /// Every provider, in declaration order: what a server built from this source can store,
     /// and therefore what it advertises on its account-add route (`proxy::PROVIDERS_HEADER`).
     /// `all_holds_every_provider_exactly_once` checks it against the variant list serde's derive
     /// writes from the enum itself, so a variant that is not listed here fails that test.
-    pub const ALL: [Self; 2] = [Self::Anthropic, Self::Codex];
+    pub const ALL: [Self; 3] = [Self::Anthropic, Self::Codex, Self::Kiro];
 
     /// The provider whose [`Self::as_str`] is exactly `name`; `None` for a name this build does
     /// not know. The inverse of `as_str` over [`Self::ALL`], so the two cannot disagree.
@@ -83,6 +169,20 @@ impl Provider {
         }
     }
 
+    /// Which provider a request belongs to: Kiro iff `x-amz-target` names a Kiro service
+    /// (its calls are all `POST /`, so the path says nothing), else [`Self::of_path`].
+    pub fn of_request(path: &str, headers: &hyper::header::HeaderMap) -> Self {
+        match kiro_target(headers) {
+            Some(t) if KIRO_TARGET_PREFIXES.iter().any(|p| t.starts_with(p)) => Self::Kiro,
+            _ => Self::of_path(path),
+        }
+    }
+
+    /// Is `target` (an `x-amz-target` value) the Kiro chat operation?
+    pub fn is_kiro_inference(target: &str) -> bool {
+        target == KIRO_CHAT_TARGET
+    }
+
     /// Is `path` an inference call this provider re-credentials from the pool? Exact matches
     /// only: `/v1/messages/count_tokens` is inference for Anthropic (it must never be relayed with
     /// the client's own key), `/backend-api/codex/responses/anything` is not for Codex.
@@ -97,6 +197,8 @@ impl Provider {
                     | "/backend-api/codex/memories/trace_summarize"
                     | "/backend-api/codex/alpha/search"
             ),
+            // Kiro's path is always `/`; callers with headers use `is_kiro_inference`.
+            Self::Kiro => false,
         }
     }
 
@@ -104,6 +206,7 @@ impl Provider {
         match self {
             Self::Anthropic => "anthropic",
             Self::Codex => "codex",
+            Self::Kiro => "kiro",
         }
     }
 
@@ -115,7 +218,7 @@ impl Provider {
     pub const fn on_peer_mesh(self) -> bool {
         match self {
             Self::Anthropic => true,
-            Self::Codex => false,
+            Self::Codex | Self::Kiro => false,
         }
     }
 
@@ -124,7 +227,7 @@ impl Provider {
     pub const fn has_fable_bucket(self) -> bool {
         match self {
             Self::Anthropic => true,
-            Self::Codex => false,
+            Self::Codex | Self::Kiro => false,
         }
     }
 
@@ -134,7 +237,7 @@ impl Provider {
     pub const fn rewrites_cache_ttl(self) -> bool {
         match self {
             Self::Anthropic => true,
-            Self::Codex => false,
+            Self::Codex | Self::Kiro => false,
         }
     }
 
@@ -143,7 +246,7 @@ impl Provider {
     pub const fn is_anthropic(&self) -> bool {
         match self {
             Self::Anthropic => true,
-            Self::Codex => false,
+            Self::Codex | Self::Kiro => false,
         }
     }
 }
@@ -189,6 +292,60 @@ mod tests {
         assert!(!Provider::Codex.has_fable_bucket());
         assert!(Provider::Anthropic.rewrites_cache_ttl());
         assert!(!Provider::Codex.rewrites_cache_ttl());
+    }
+
+    fn target(v: &str) -> hyper::header::HeaderMap {
+        let mut h = hyper::header::HeaderMap::new();
+        h.insert(KIRO_TARGET_HEADER, v.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn of_request_classifies_each_kiro_target_namespace() {
+        for t in [
+            KIRO_CHAT_TARGET,
+            KIRO_TELEMETRY_TARGET,
+            "KiroControlPlaneBearerService.ListAvailableModels",
+        ] {
+            assert_eq!(Provider::of_request("/", &target(t)), Provider::Kiro);
+        }
+        assert!(Provider::is_kiro_inference(KIRO_CHAT_TARGET));
+        assert!(!Provider::is_kiro_inference(KIRO_TELEMETRY_TARGET));
+    }
+
+    #[test]
+    fn of_request_without_target_is_path_routed() {
+        let none = hyper::header::HeaderMap::new();
+        assert_eq!(Provider::of_request("/", &none), Provider::Anthropic);
+        assert_eq!(
+            Provider::of_request("/backend-api/codex/responses", &none),
+            Provider::Codex
+        );
+    }
+
+    #[test]
+    fn of_request_ignores_foreign_amz_target() {
+        assert_eq!(
+            Provider::of_request("/", &target("DynamoDB_20120810.GetItem")),
+            Provider::Anthropic
+        );
+    }
+
+    #[test]
+    fn kiro_is_not_on_peer_mesh() {
+        assert!(!Provider::Kiro.on_peer_mesh());
+        assert!(!Provider::Kiro.has_fable_bucket());
+        assert!(!Provider::Kiro.rewrites_cache_ttl());
+        assert!(!Provider::Kiro.is_inference_path("/"));
+    }
+
+    #[test]
+    fn kiro_round_trips_through_serde_as_kiro() {
+        assert_eq!(serde_json::to_string(&Provider::Kiro).unwrap(), "\"kiro\"");
+        assert_eq!(
+            serde_json::from_str::<Provider>("\"kiro\"").unwrap(),
+            Provider::Kiro
+        );
     }
 
     #[test]

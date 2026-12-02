@@ -624,7 +624,7 @@ struct FleetView: View {
         if case .loaded(let fleet) = poller.state {
             AccountHoverCardContent(
                 row: row, now: Date(), snapshotMode: snapshotMode,
-                namesProvider: fleet.holdsCodex,
+                namesProvider: fleet.holdsMultipleProviders,
                 reset: cardReset(row.account, in: fleet)
             ) {
                 v4AccountRow(row.account, in: fleet, actionsOnly: true)
@@ -1052,6 +1052,7 @@ struct FleetView: View {
                     deleteNotice: removeController.notice(for: account.ref),
                     groupFailure: groupController.failure(forAccount: account.ref),
                     toggleFailure: accounts.failure(for: account.ref),
+                    // Codex's sign-in notes only.
                     codexNote: account.provider == .codex
                         ? CodexCardFacts.noteLine(
                             reloginRefusal: codexNotes.notes.reloginRefusal(for: account.ref),
@@ -1248,6 +1249,7 @@ struct FleetView: View {
             return "proxy + session files"
         case .tools:
             if case .loaded(let fleet) = poller.state {
+                // Codex calls are read from response bodies; tcr reads no Kiro call at all.
                 return SessionsCodexCopy.toolsFooter(holdsCodex: fleet.holdsCodex)
             }
             return "request bodies only · nothing logged"
@@ -1264,6 +1266,7 @@ struct FleetView: View {
         // cut to make room for a build id the other tabs still show. The
         // sentence outranks the id (`PanelFooter`'s own rule), so here the id
         // goes.
+        // Follows the Codex-only footer sentence above; a Kiro fleet's footer is the short one.
         if tab == .tools, fleet.holdsCodex { return nil }
         return "server \(sha)\(fleet.serverDirty ? "-dirty" : "")"
     }
@@ -2180,6 +2183,8 @@ struct FleetView: View {
             // tcr cannot see what codex does between requests, so it never
             // calls one idle or waiting.
             let age = row.ageLabel(now: now)
+            // A Kiro session's activity is `.unknown` too (``JoinedSession/activity``), so it
+            // falls to the age below; only Codex has its own words.
             if row.session.provider == .codex { return SessionsCodexCopy.trailing(age: age) }
             switch row.activity {
             case .waiting: return "waiting \(age)"
@@ -2543,6 +2548,7 @@ struct FleetView: View {
                     // tcr cannot match a codex call to a process, so it never
                     // offers to kill one, and says so in the ✕'s place: an
                     // empty slot would read as a button that failed to draw.
+                    // tcr reads no Kiro tool call, so no Kiro entry reaches this row.
                     if entry.provider == .codex {
                         noKillLabel
                     } else if stats != nil {
@@ -2709,6 +2715,7 @@ struct FleetView: View {
         sessionFilesReading = true
         let home = codexPresence.codexHome
         let ids = Set(
+            // Codex rollout files only.
             poller.state.loadedFleet?.sessions.filter { $0.provider == .codex }.map(\.sessionId) ?? [])
         let join = codexRolloutJoin
         Task {
@@ -2779,6 +2786,7 @@ struct FleetView: View {
     /// fleet costs the tab no redraw. It reads nothing from the machine, so it runs
     /// in `snapshotMode` too.
     private func syncPeersProvider() {
+        // Peer copy names Codex staying here; Kiro is off the mesh too but not yet worded there.
         let holdsCodex = poller.state.loadedFleet?.holdsCodex == true
         if peers.holdsCodex != holdsCodex {
             peers.holdsCodex = holdsCodex
@@ -2818,13 +2826,14 @@ struct FleetView: View {
     /// a seeded clock. A Claude-only fleet skips the check and draws exactly what
     /// it drew.
     private func noRequestsBannerText(_ fleet: Fleet) -> String? {
-        guard !fleet.holdsCodex || NoRequestsBanner.totalRequests(fleet) != nil else { return nil }
+        guard !fleet.holdsNonClaudeAccount || NoRequestsBanner.totalRequests(fleet) != nil
+        else { return nil }
         guard let since = zeroRequestsSince, let route = claudeRoute else { return nil }
         return NoRequestsBanner.text(
             liveFor: Date().timeIntervalSince(since),
             claudeCount: claudeCount,
             route: route,
-            namesClaude: fleet.holdsCodex)
+            namesClaude: fleet.holdsNonClaudeAccount)
     }
 
     /// One of today's slowest calls — the same item, with a pill where the
@@ -4137,7 +4146,10 @@ struct FleetView: View {
     /// chooser on it, and each Add account… button names both providers.
     private var effectivePresence: CodexPresence {
         var presence = codexPresence
-        if let fleet = poller.state.loadedFleet { presence.fleetHoldsCodex = fleet.holdsCodex }
+        if let fleet = poller.state.loadedFleet {
+            presence.fleetHoldsCodex = fleet.holdsCodex  // codex evidence; Kiro's is the next line
+            presence.fleetHoldsKiro = fleet.holdsKiro
+        }
         return presence
     }
 
@@ -4168,8 +4180,9 @@ struct FleetView: View {
         if let resolveCodexPresenceForLogin {
             presence = await resolveCodexPresenceForLogin()
             presence.fleetHoldsCodex = poller.state.loadedFleet?.holdsCodex == true
+            presence.fleetHoldsKiro = poller.state.loadedFleet?.holdsKiro == true
         }
-        guard presence.isPresent else {
+        guard presence.offersChooser else {
             beginLogin(.claude(account: nil))
             return
         }
@@ -4192,7 +4205,8 @@ struct FleetView: View {
     /// `tcr login --codex --account <name>`. Either requests that identity and
     /// refuses to write anything if the browser hands back a different one.
     private func reloginAccount(_ account: Account) {
-        beginLogin(account.reloginRequest)
+        guard let request = account.reloginRequest else { return }
+        beginLogin(request)
     }
 
     /// Take the login the codex folder a row was imported from holds now. The
@@ -4276,6 +4290,10 @@ struct FleetView: View {
                         request: request, phase: .failed(reason: await pathTcrFlag(for: executable)))
                     return
                 }
+            case .kiroImport:
+                // No Terminal form to fall back to: a tcr without `--from-kiro` refuses the
+                // flag, and the sheet shows that refusal verbatim.
+                break
             }
         }
 
@@ -4475,6 +4493,7 @@ struct FleetView: View {
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = "Take over the port from the running proxy?"
+        // Names Codex sessions; Kiro conversations are pinned too, not yet named here.
         let holdsCodex = poller.state.loadedFleet?.holdsCodex == true
         alert.informativeText = RestartAlertCopy.takeoverInformative(holdsCodex: holdsCodex)
         let takeOver = alert.addButton(withTitle: "Take over port")
@@ -5640,15 +5659,7 @@ struct AccountRow: View {
         }
         if actions.contains(.relogin) {
             Button("Re-login…") { onRelogin() }
-                .help(
-                    account.provider == .codex
-                        ? codexReloginHelp
-                        : "Signs in through your browser, requesting this exact account. "
-                            + "`tcr` refuses to save if the browser hands back a different "
-                            + "one. The login it starts now mints a credential good for a "
-                            + "year, so running it on a healthy row is a safe way to get "
-                            + "ahead of the old one expiring."
-                )
+                .help(reloginMenuHelp)
         }
         // A Codex row imported from a codex folder can take that folder's login
         // again, at the cost the confirmation states before anything runs.
@@ -5727,6 +5738,20 @@ struct AccountRow: View {
                 confirmDeleteAccount()
             }
             .disabled(removeController.isPending(account.ref))
+        }
+    }
+
+    /// The account menu's Re-login help, by the row's provider.
+    private var reloginMenuHelp: String {
+        switch account.provider {
+        case .codex: return codexReloginHelp
+        case .kiro: return KiroSignInCopy.reloginHelp
+        case .anthropic:
+            return "Signs in through your browser, requesting this exact account. "
+                + "`tcr` refuses to save if the browser hands back a different "
+                + "one. The login it starts now mints a credential good for a "
+                + "year, so running it on a healthy row is a safe way to get "
+                + "ahead of the old one expiring."
         }
     }
 
@@ -5861,6 +5886,7 @@ struct AccountRow: View {
                                 account: account.ref, to: entry.group)
                             // A Codex row's add succeeds with a warning that no Codex
                             // request can ask for a group; it stays under the line.
+                            // A Kiro row offers no Add to group (``AccountActions/kiroRow``).
                             if account.provider == .codex, case .accepted(let notice?) = attempt {
                                 codexNotes.recordGroupAddNotice(
                                     notice, group: entry.group, for: account.ref)
@@ -5916,6 +5942,7 @@ struct AccountRow: View {
             Task {
                 let attempt = await groupController.add(account: account.ref, to: name)
                 // The same warning as the candidate list's add, kept the same way.
+                // A Kiro row offers no Add to group (``AccountActions/kiroRow``).
                 if account.provider == .codex, case .accepted(let notice?) = attempt {
                     codexNotes.recordGroupAddNotice(notice, group: name, for: account.ref)
                 }
@@ -6616,18 +6643,24 @@ struct AccountRow: View {
             .controlSize(.small)
             .font(Tok.detailFont).lineSpacing(Tok.detailLineSpacing)
             .accessibilityLabel("Re-login \(account.name)")
-        if account.provider == .codex {
+        switch account.provider {
+        case .codex:
             // A Codex row signs in to ChatGPT, and says so: in the help, and to
             // VoiceOver, which hears the hint where a card shows the button.
             button
                 .help(codexReloginHelp)
                 .accessibilityHint(CodexSignInCopy.reloginHint)
-        } else {
+        case .anthropic:
             button
                 .help(
                     "Signs in through your browser, requesting this exact account. "
                         + "`tcr` refuses to save if the browser hands back a different one."
                 )
+        case .kiro:
+            // A Kiro row re-imports kiro-cli's login, and says so.
+            button
+                .help(KiroSignInCopy.reloginHelp)
+                .accessibilityHint(KiroSignInCopy.reloginHint)
         }
     }
 

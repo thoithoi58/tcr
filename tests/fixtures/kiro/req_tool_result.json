@@ -1,0 +1,82 @@
+{
+ "conversationState": {
+  "conversationId": "00000000-0000-4000-8000-000000000001",
+  "history": [
+   {
+    "userInputMessage": {
+     "content": "Read ./hello.txt",
+     "origin": "KIRO_CLI",
+     "modelId": "claude-sonnet-4.6"
+    }
+   },
+   {
+    "assistantResponseMessage": {
+     "messageId": "00000000-0000-4000-8000-000000000002",
+     "content": "",
+     "toolUses": [
+      {
+       "toolUseId": "toolu_test_01",
+       "name": "read",
+       "input": {
+        "operations": [
+         {
+          "mode": "Line",
+          "path": "./hello.txt"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "currentMessage": {
+   "userInputMessage": {
+    "content": "",
+    "userInputMessageContext": {
+     "envState": {
+      "operatingSystem": "macos",
+      "currentWorkingDirectory": "/tmp/example"
+     },
+     "toolResults": [
+      {
+       "toolUseId": "toolu_test_01",
+       "content": [
+        {
+         "text": "pineapple"
+        }
+       ],
+       "status": "success"
+      }
+     ],
+     "tools": [
+      {
+       "toolSpecification": {
+        "name": "read",
+        "description": "Read a file.",
+        "inputSchema": {
+         "json": {
+          "type": "object",
+          "properties": {
+           "operations": {
+            "type": "array"
+           }
+          },
+          "required": [
+           "operations"
+          ]
+         }
+        }
+       }
+      }
+     ]
+    },
+    "origin": "KIRO_CLI",
+    "modelId": "claude-sonnet-4.6"
+   }
+  },
+  "chatTriggerType": "MANUAL",
+  "agentTaskType": "vibe"
+ },
+ "profileArn": "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE"
+}

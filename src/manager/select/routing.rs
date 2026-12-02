@@ -126,7 +126,12 @@ impl Manager {
         path: &str,
         conn_key: Option<u64>,
     ) -> Option<usize> {
-        self.select_with_group(tried, now, model, affinity, path, conn_key, None)
+        // Path-only, so never a Kiro request: those name their provider in a header, and
+        // `handle` calls `select_with_group` with it.
+        let provider = crate::base::provider::Provider::of_path(path);
+        self.select_with_group(
+            tried, now, model, affinity, provider, path, None, conn_key, None,
+        )
     }
 
     /// Which accounts could serve a NEW, UNPINNED request for `model` on `path` now, asking
@@ -144,15 +149,18 @@ impl Manager {
     /// and spends no revalidation window, so reading it never changes what the next
     /// selection does. The one write it shares with them is the group-settings reload, which
     /// only follows the config file.
-    pub fn routing_candidates(
+    pub fn routing_candidates<'a>(
         &self,
         now: OffsetDateTime,
         model: Option<&str>,
+        provider_ask: impl Into<crate::base::provider::ProviderAsk<'a>>,
         path: &str,
+        target: Option<&str>,
     ) -> RoutingCandidates {
+        let provider_ask = provider_ask.into();
+        let provider = provider_ask.provider;
         self.reload_groups_if_changed();
         let groups = self.groups();
-        let provider = crate::base::provider::Provider::of_path(path);
         let is_fable =
             provider.has_fable_bucket() && model.is_some_and(crate::base::model::is_fable_model);
         let unsupported = self.unsupported_exits(provider);
@@ -162,8 +170,12 @@ impl Manager {
         let revalidation = self.revalidation_serve_enabled();
         let warm = self.warm_window(None);
         let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);
-        let control_excluded =
-            self.control_excluded(classify_request(path), None, &accounts, &groups);
+        let control_excluded = self.control_excluded(
+            classify_request(provider, path, target),
+            None,
+            &accounts,
+            &groups,
+        );
         let pool_tried = exclude_control(&unsupported, control_excluded);
         // Selection spends the valve under the accounts write lock. Read it under this
         // read lock so every pass below sees the same provider-local deadline.
@@ -174,7 +186,7 @@ impl Manager {
                 now: at,
                 now_ms: odt_to_ms(at),
                 is_fable,
-                provider,
+                provider_ask,
                 group: None,
                 groups: &groups,
                 locked,
@@ -227,7 +239,7 @@ impl Manager {
         changes.extend(ms_to_odt(revalidation_at_ms));
         let mut gated = BTreeMap::new();
         for (idx, account) in accounts.iter().enumerate() {
-            if account.provider != provider
+            if !Self::serves(account, &provider_ask)
                 || unsupported.contains(&idx)
                 || (!revalidation && control_excluded == Some(idx))
             {

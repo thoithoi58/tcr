@@ -235,7 +235,20 @@ pub(super) fn render_sessions(
                                     .remove_modifier(Modifier::BOLD),
                             ),
                         ])),
+                        // 2 + 14 + 4 + 5 = 25 cells.
+                        (Provider::Kiro, true) => Cell::from(Line::from(vec![
+                            Span::raw(format!("▾ {} · {count}", cut_name(&name, 14))),
+                            Span::styled(
+                                " kiro",
+                                Style::default()
+                                    .add_modifier(Modifier::DIM)
+                                    .remove_modifier(Modifier::BOLD),
+                            ),
+                        ])),
                         (Provider::Codex, false) => {
+                            Cell::from(format!("▾ {} · {count}", cut_name(&name, 20)))
+                        }
+                        (Provider::Kiro, false) => {
                             Cell::from(format!("▾ {} · {count}", cut_name(&name, 20)))
                         }
                     },
@@ -264,6 +277,7 @@ pub(super) fn render_sessions(
                         let account = match provider {
                             Provider::Anthropic => truncate(&account, 10),
                             Provider::Codex => cut_name(&account, 10),
+                            Provider::Kiro => cut_name(&account, 10),
                         };
                         spans.push(Span::styled(
                             format!(" →{account}"),
@@ -316,6 +330,9 @@ pub(super) fn render_log(
             let path = match entry.provider {
                 Provider::Anthropic => entry.path.clone(),
                 Provider::Codex => codex_log_path(&entry.path),
+                // Kiro calls all go to `/` (the target is a header), so the path is as sent.
+                // Task 8 may show `x-amz-target` here instead.
+                Provider::Kiro => entry.path.clone(),
             };
             Line::from(vec![
                 Span::styled(

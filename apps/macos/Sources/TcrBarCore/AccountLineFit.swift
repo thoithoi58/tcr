@@ -96,14 +96,22 @@ public enum AccountLineFit {
     /// The two meters' labels, measured whole.
     public static let labels = ["5h", "7d"]
     /// The labels reserved by the panel's shared meter columns: every window an
-    /// account has reported and, whenever the fleet holds a Codex account, the
+    /// account has reported and, whenever the fleet holds a Codex or Kiro account, the
     /// widest label a Codex window can draw (``codexWidestLabel``), reported or
     /// not. A Codex account's first probe can answer with a `30d` window while
     /// the panel is open, and reserved only once reported, the label column
     /// widened and every bar moved (2026-10-15).
     public static func panelLabels(_ accounts: [Account]) -> [String] {
         var result = labels
-        if accounts.contains(where: { $0.provider == .codex }) {
+        let reportsLengths = accounts.contains { account in
+            switch account.provider {
+            case .anthropic: return false
+            case .codex: return true
+            // A Kiro meter is labelled by its length too (`30d`), so it reserves the same width.
+            case .kiro: return true
+            }
+        }
+        if reportsLengths {
             result.append(codexWidestLabel)
         }
         for account in accounts {

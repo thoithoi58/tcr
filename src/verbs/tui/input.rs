@@ -115,6 +115,8 @@ pub(super) fn display_order_of(providers: &[Provider]) -> Vec<usize> {
     let section = |provider: Provider| match provider {
         Provider::Anthropic => 0,
         Provider::Codex => 1,
+        // After the Codex rows, so the two never interleave in the lower section.
+        Provider::Kiro => 2,
     };
     let mut order: Vec<usize> = (0..providers.len()).collect();
     // Stable, so each section keeps rotation order.

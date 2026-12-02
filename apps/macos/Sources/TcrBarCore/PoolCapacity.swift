@@ -39,13 +39,8 @@ public struct PoolCapacity: Equatable, Sendable {
         self.kinds = accounts.map(FleetTally.Kind.init(account:))
     }
 
-    /// The pool's name in prose: `Claude` or `Codex`.
-    public var name: String {
-        switch provider {
-        case .anthropic: return "Claude"
-        case .codex: return "Codex"
-        }
-    }
+    /// The pool's name in prose: `Claude`, `Codex` or `Kiro`.
+    public var name: String { provider.displayName }
 
     /// Rows whose state is `.disabled`: disabled by hand, or held back by a parked group.
     public var parkedCount: Int { count(.disabled) }
@@ -169,8 +164,12 @@ public struct PoolCapacity: Equatable, Sendable {
     /// One row's return: a Codex row that holds no window returns when the server's hold
     /// ends, every other row when the last window holding it resets.
     private static func returnAtMs(_ account: Account) -> Int64? {
-        if account.provider == .codex && account.held.isEmpty { return account.freeAtMs }
-        return account.backAtMs
+        switch account.provider {
+        case .anthropic: return account.backAtMs
+        case .codex: return account.held.isEmpty ? account.freeAtMs : account.backAtMs
+        // A Kiro hold (a 403, a 429) carries no window either, so its end is its return.
+        case .kiro: return account.held.isEmpty ? account.freeAtMs : account.backAtMs
+        }
     }
 
     private func count(_ kind: FleetTally.Kind) -> Int {
@@ -185,7 +184,14 @@ extension MenuBarCupPool {
         case .emptier: return nil
         case .claude: return .anthropic
         case .codex: return .codex
+        case .kiro: return .kiro
         }
+    }
+
+    /// The picker's choices for a fleet holding `providers`: the emptier pool, then a pin
+    /// for each pool the fleet holds, so a Claude and Kiro fleet is never offered Codex.
+    public static func choices(for providers: [Provider]) -> [MenuBarCupPool] {
+        allCases.filter { $0.pinnedProvider.map(providers.contains) ?? true }
     }
 }
 
@@ -228,8 +234,10 @@ public struct SummaryRun: Equatable, Sendable {
 public enum AccountsSummary {
     /// The money line's runs, or `nil`.
     ///
-    /// `nil` for a fleet with no Codex account, which keeps today's line, and for a fleet
-    /// holding Codex accounts with nothing measured to say.
+    /// `nil` for a Claude-only fleet, which keeps today's line, and for a fleet with nothing
+    /// measured to say. A Kiro account adds no clause: tcr counts no Kiro token and prices
+    /// no Kiro request, so beside Claude it only keeps Kiro out of Claude's figures, and a
+    /// Kiro-only fleet has no line.
     ///
     /// - Both providers: two lines, always both, so no clause a poll adds or drops can wrap
     ///   the line or add one. The first is Claude's: `$28.3 today · cache 75%`, then
@@ -240,7 +248,7 @@ public enum AccountsSummary {
     /// - Codex only: `343k tokens today · cache 87%`, or `$4.60 today · cache 87%` when
     ///   fully priced.
     public static func lines(_ fleet: Fleet) -> [[SummaryRun]]? {
-        guard fleet.holdsCodex else { return nil }
+        guard fleet.holdsNonClaudeAccount else { return nil }
         var runs: [SummaryRun] = []
         if fleet.holdsAnthropic {
             var claude: [SummaryRun] = []
@@ -258,6 +266,8 @@ public enum AccountsSummary {
                     claude.append(SummaryRun(text: "\(unpriced) unpriced today", role: .mute))
                 }
             }
+            // Beside Kiro alone there is no second line to keep: Kiro has no clause.
+            guard fleet.holdsCodex else { return claude.isEmpty ? nil : [claude] }
             let codex =
                 fleet.hasUsage(of: .codex)
                 ? [SummaryRun(text: "Codex \(codexFigure(fleet))", role: .dim)] : []
@@ -275,7 +285,8 @@ public enum AccountsSummary {
     /// What the Codex clause means, for the money line's help: in a fleet holding both
     /// providers whose line carries the clause, and `nil` everywhere else.
     public static func usageHelp(_ fleet: Fleet) -> String? {
-        guard fleet.holdsBothProviders, fleet.hasUsage(of: .codex) else { return nil }
+        // The Codex clause's help; Kiro has no clause to explain.
+        guard fleet.holdsCodex, fleet.holdsAnthropic, fleet.hasUsage(of: .codex) else { return nil }
         if fleet.todayIsFullyPriced(of: .codex) {
             return "Codex: \(QuotaFormat.usd(fleet.todayCost(of: .codex))) today, "
                 + "at the prices in your config."
@@ -294,26 +305,20 @@ public enum AccountsSummary {
 }
 
 extension Fleet {
-    /// Whether the fleet holds a Claude account and a Codex account, in any state: the
-    /// fleet whose count has two parts and whose Settings offer the cup's pin.
-    public var holdsBothProviders: Bool { holdsCodex && holdsAnthropic }
+    /// Whether the fleet holds accounts of more than one provider, in any state: the fleet
+    /// whose count has one part per pool and whose Settings offer the cup's pin.
+    public var holdsMultipleProviders: Bool { providers.count > 1 }
 
-    /// One pool per provider the fleet holds, Claude first. `nil` for a fleet holding no
-    /// Codex account, the empty fleet included, which keeps today's counts. A Codex-only
-    /// fleet has one pool.
+    /// One pool per provider the fleet holds, in ``providers`` order: Claude, Codex, Kiro.
+    /// `nil` for a fleet holding only Claude accounts, the empty fleet included, which keeps
+    /// today's counts. A fleet of one other provider has one pool.
     public func providerPools(now: Date = Date()) -> [PoolCapacity]? {
-        guard holdsCodex else { return nil }
-        var pools: [PoolCapacity] = []
-        if holdsAnthropic {
-            pools.append(
-                PoolCapacity(
-                    provider: .anthropic, accounts: accounts.filter { $0.provider == .anthropic },
-                    now: now))
-        }
-        pools.append(
+        guard holdsNonClaudeAccount else { return nil }
+        return providers.map { provider in
             PoolCapacity(
-                provider: .codex, accounts: accounts.filter { $0.provider == .codex }, now: now))
-        return pools
+                provider: provider, accounts: accounts.filter { $0.provider == provider },
+                now: now)
+        }
     }
 
     /// The pool the cup follows, or `nil` for a fleet holding no Codex account, and for a
@@ -328,7 +333,7 @@ extension Fleet {
     public func governingPool(_ pin: MenuBarCupPool, now: Date = Date()) -> PoolCapacity? {
         guard let pools = providerPools(now: now) else { return nil }
         let candidates = pools.filter { $0.enabledCount > 0 }
-        if holdsBothProviders, let pinned = pin.pinnedProvider,
+        if holdsMultipleProviders, let pinned = pin.pinnedProvider,
             let pool = candidates.first(where: { $0.provider == pinned })
         {
             return pool

@@ -335,7 +335,7 @@ async fn every_field_and_its_type() {
 
     let providers = document["providers"].as_array().expect("providers array");
     let names: Vec<_> = providers.iter().map(|p| p["provider"].as_str()).collect();
-    assert_eq!(names, [Some("anthropic"), Some("codex")]);
+    assert_eq!(names, [Some("anthropic"), Some("codex"), Some("kiro")]);
     for provider in providers {
         if provider["provider"] == "codex" {
             assert_eq!(
@@ -669,11 +669,23 @@ async fn reviewer_spent_revalidation_window_is_not_routable_now() {
         None
     );
     assert_eq!(
-        manager.select_revalidation(&tried, now, Some("claude-opus-5-5"), None, "/v1/messages"),
+        manager.select_revalidation(
+            &tried,
+            now,
+            Some("claude-opus-5-5"),
+            None,
+            Provider::Anthropic
+        ),
         Some(0)
     );
     assert_eq!(
-        manager.select_revalidation(&tried, now, Some("claude-opus-5-5"), None, "/v1/messages"),
+        manager.select_revalidation(
+            &tried,
+            now,
+            Some("claude-opus-5-5"),
+            None,
+            Provider::Anthropic
+        ),
         None,
         "positive control: the spent window actually refuses this request"
     );
@@ -693,15 +705,29 @@ async fn reviewer_spent_revalidation_window_is_not_routable_now() {
             .routing_candidates(
                 frees - time::Duration::milliseconds(1),
                 Some("claude-opus-5-5"),
-                "/v1/messages"
+                Provider::Anthropic,
+                "/v1/messages",
+                None
             )
             .accounts
             .is_empty()
     );
-    let ready = manager.routing_candidates(frees, Some("claude-opus-5-5"), "/v1/messages");
+    let ready = manager.routing_candidates(
+        frees,
+        Some("claude-opus-5-5"),
+        Provider::Anthropic,
+        "/v1/messages",
+        None,
+    );
     assert_eq!(ready.accounts, vec![0], "the valve opens at its expiry");
     assert_eq!(
-        manager.select_revalidation(&tried, frees, Some("claude-opus-5-5"), None, "/v1/messages"),
+        manager.select_revalidation(
+            &tried,
+            frees,
+            Some("claude-opus-5-5"),
+            None,
+            Provider::Anthropic
+        ),
         Some(0),
         "a routing read must not spend the opened valve"
     );
@@ -727,7 +753,13 @@ async fn reviewer_frees_at_excludes_nonpooled_control_account() {
     let future = now + time::Duration::seconds(61);
     assert!(
         manager
-            .routing_candidates(future, Some("claude-opus-5-5"), "/v1/messages")
+            .routing_candidates(
+                future,
+                Some("claude-opus-5-5"),
+                Provider::Anthropic,
+                "/v1/messages",
+                None
+            )
             .accounts
             .is_empty(),
         "positive control: the freed control account cannot serve new pool work"
@@ -816,10 +848,12 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
     let request_model = match provider {
         Provider::Anthropic => "claude-opus-request-only",
         Provider::Codex => "gpt-request-only",
+        Provider::Kiro => "kiro-request-only",
     };
     let response_model = match provider {
         Provider::Anthropic => "claude-sonnet-5-5",
         Provider::Codex => "gpt-response-only",
+        Provider::Kiro => "kiro-response-only",
     };
     let mut value = serde_json::json!({"id":"fake-response", "type":"message", "role":"assistant", "content":[]});
     if named {
@@ -838,6 +872,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
                 "event: response.completed\ndata: {}\n\n",
                 serde_json::json!({"type":"response.completed", "response":value})
             ),
+            Provider::Kiro => panic!("this fixture serves Anthropic and Codex only"),
         }
     } else {
         value.to_string()
@@ -870,6 +905,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
     let path = match provider {
         Provider::Anthropic => "/v1/messages",
         Provider::Codex => crate::base::provider::CODEX_RESPONSES_PATH,
+        Provider::Kiro => panic!("this fixture serves Anthropic and Codex only"),
     };
     let mut req = Request::builder().method(Method::POST).uri(path)
             .header(HOST,"127.0.0.1").header(CONTENT_TYPE,"application/json")
@@ -892,6 +928,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
         match provider {
             Provider::Anthropic => event["message"].clone(),
             Provider::Codex => event["response"].clone(),
+            Provider::Kiro => panic!("this fixture serves Anthropic and Codex only"),
         }
     } else {
         serde_json::from_slice(&bytes).unwrap()
@@ -936,6 +973,7 @@ async fn response_catalogue_case(provider: Provider, streaming: bool, named: boo
     let slot = match provider {
         Provider::Anthropic => 0,
         Provider::Codex => 1,
+        Provider::Kiro => 2,
     };
     let ids: Vec<_> = doc["providers"][slot]["models"]
         .as_array()

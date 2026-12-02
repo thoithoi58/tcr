@@ -536,6 +536,8 @@ fn holds_codex(accounts: &[LedgerAccount]) -> bool {
     accounts.iter().any(|a| match a.provider {
         Provider::Anthropic => false,
         Provider::Codex => true,
+        // Kiro has no weekly window, so it keeps no week (see `record_in_memory`).
+        Provider::Kiro => false,
     })
 }
 
@@ -871,6 +873,8 @@ impl UsageTracker {
             // never holds more than a week.
             match record.provider {
                 Provider::Anthropic => {}
+                // Kiro has no weekly window, so keeps no week.
+                Provider::Kiro => {}
                 Provider::Codex => {
                     account.week.entry(minute).or_default().add(&totals);
                     let newest = account

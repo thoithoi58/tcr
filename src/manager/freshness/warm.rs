@@ -107,6 +107,8 @@ impl Manager {
             .filter(|(_, a)| match a.provider {
                 crate::base::provider::Provider::Anthropic => true,
                 crate::base::provider::Provider::Codex => false,
+                // Same reason: a Kiro bearer must never reach Anthropic's upstream.
+                crate::base::provider::Provider::Kiro => false,
             })
             .filter(|(_, a)| {
                 a.account_type.is_oauth()

@@ -1246,3 +1246,16 @@ fn group_ls_text_reports_ungrouped_count() {
 }
 
 // --- enable / disable --------------------------------------------------
+
+/// A Kiro row's group-add warning names it a Kiro account, never a Codex one.
+#[test]
+fn group_add_on_a_kiro_row_warns_in_kiro_words() {
+    let mut kiro = Account::fixture("alice@example.com/kiro");
+    kiro.provider = Provider::Kiro;
+    let notice = codex_group_add_notice(&kiro, "orchard").expect("a Kiro row is warned about");
+    assert!(
+        notice.starts_with("warning: 'alice@example.com/kiro' is a Kiro account.")
+            && !notice.contains("Codex"),
+        "{notice}"
+    );
+}

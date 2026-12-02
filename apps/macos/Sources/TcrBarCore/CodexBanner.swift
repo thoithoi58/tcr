@@ -141,6 +141,7 @@ public enum CodexBanner: Equatable, Sendable {
     /// when no Codex line may show at all.
     public static func codexRequests(_ fleet: Fleet) -> Int? {
         guard fleet.source == .live else { return nil }
+        // The banner is about Codex's route alone.
         let serving = fleet.accounts.filter {
             $0.provider == .codex && FleetTally.Kind(account: $0) != .disabled
         }
@@ -164,7 +165,7 @@ public enum CodexBanner: Equatable, Sendable {
         peerSharing: Bool, bundledTcrWithoutCLI: String? = nil
     ) -> CodexBanner? {
         guard codexRequests(fleet) != nil else { return nil }
-        let codex = fleet.accounts.filter { $0.provider == .codex }
+        let codex = fleet.accounts.filter { $0.provider == .codex }  // Codex's route only.
 
         // A route with neither words nor a code says nothing an operator can act on, so the
         // line is skipped and precedence moves on.

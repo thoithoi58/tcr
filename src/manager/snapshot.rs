@@ -130,6 +130,18 @@ impl Manager {
         }
     }
 
+    /// Where this process records incidents. Once: a second call is refused and logged.
+    pub fn set_incident_log(&self, path: PathBuf) {
+        if self.incident_log.set(path).is_err() {
+            tracing::warn!("an incident log is already set; the second one was not");
+        }
+    }
+
+    /// The incident log, when this process keeps one.
+    pub fn incident_log(&self) -> Option<&std::path::Path> {
+        self.incident_log.get().map(PathBuf::as_path)
+    }
+
     /// The fan controller, when this process runs one.
     pub fn fan(&self) -> Option<&Arc<crate::stores::fan::FanHandle>> {
         self.fan.get()
@@ -188,6 +200,7 @@ impl Manager {
             crate::records::stats::CurrentByProvider {
                 anthropic: serving.anthropic.and_then(listed_position),
                 codex: serving.codex.and_then(listed_position),
+                kiro: serving.kiro.and_then(listed_position),
             }
         };
         let account_snaps = accounts
@@ -249,6 +262,8 @@ impl Manager {
                 // therefore never carries the key.
                 let seven_day_span = match a.provider {
                     crate::base::provider::Provider::Anthropic => None,
+                    // Kiro: its weekly window is wired in a later task.
+                    crate::base::provider::Provider::Kiro => None,
                     crate::base::provider::Provider::Codex => a
                         .quota
                         .live_reset(crate::records::quota::QuotaBucket::SevenDay, now)
@@ -435,6 +450,11 @@ fn codex_snapshot_facts(a: &AccountRuntime) -> crate::records::stats::CodexFacts
     let quota_facts = a.quota.wire_facts(a.provider);
     match a.provider {
         crate::base::provider::Provider::Anthropic => quota_facts,
+        // Why the login is dead; the codex folder and token write-back are Codex's.
+        crate::base::provider::Provider::Kiro => crate::records::stats::CodexFacts {
+            login_error: a.login_error.clone(),
+            ..quota_facts
+        },
         crate::base::provider::Provider::Codex => crate::records::stats::CodexFacts {
             login_error: a.login_error.clone(),
             codex_home: a.codex_home.clone(),

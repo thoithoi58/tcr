@@ -6,6 +6,7 @@ pub mod codex_local;
 pub mod codex_login;
 pub(crate) mod codex_token_store;
 pub mod control_identity;
+pub mod kiro_login;
 pub mod oauth;
 pub mod wake;
 pub mod warmer;

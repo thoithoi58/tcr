@@ -256,6 +256,17 @@ pub trait TokenRefresher: Send + Sync {
         provider: crate::base::provider::Provider,
         refresh_token: String,
     ) -> RefreshFuture;
+
+    /// Refresh a Kiro login, which needs its OIDC client as well as its refresh token. The
+    /// default refuses without any network call, so a refresher that knows nothing of Kiro
+    /// never sends a Kiro token anywhere.
+    fn refresh_kiro(&self, _material: KiroRefresh) -> RefreshFuture {
+        Box::pin(async {
+            Err(OAuthError::Transient(
+                "this refresher cannot refresh Kiro".to_string(),
+            ))
+        })
+    }
 }
 
 /// The production refresher: a real HTTPS call to the OAuth endpoint of the
@@ -266,6 +277,9 @@ pub struct LiveRefresher {
     /// Where Codex refreshes go: [`codex::TOKEN_ENDPOINT`] unless a
     /// test pointed it elsewhere with [`Self::with_codex_endpoint`].
     codex_endpoint: String,
+    /// Where Kiro refreshes go: `None` is the login region's own [`kiro::token_endpoint`];
+    /// a test points it elsewhere with [`Self::with_kiro_endpoint`].
+    kiro_endpoint: Option<String>,
 }
 
 impl LiveRefresher {
@@ -292,6 +306,7 @@ impl LiveRefresher {
             client,
             endpoint: TOKEN_ENDPOINT.to_string(),
             codex_endpoint: codex::TOKEN_ENDPOINT.to_string(),
+            kiro_endpoint: None,
         }
     }
 
@@ -300,6 +315,13 @@ impl LiveRefresher {
     /// the only way to watch a refresh without spending a real single-use token.
     pub fn with_codex_endpoint(mut self, endpoint: String) -> Self {
         self.codex_endpoint = endpoint;
+        self
+    }
+
+    /// Send Kiro refreshes to `endpoint`, whatever the login region. A test seam, as
+    /// [`Self::with_codex_endpoint`] is.
+    pub fn with_kiro_endpoint(mut self, endpoint: String) -> Self {
+        self.kiro_endpoint = Some(endpoint);
         self
     }
 }
@@ -324,6 +346,12 @@ impl TokenRefresher for LiveRefresher {
                     refresh_access_token_at(&client, &refresh_token, &endpoint).await
                 })
             }
+            crate::base::provider::Provider::Kiro => Box::pin(async {
+                // A Kiro refresh needs its OIDC client: the manager calls `refresh_kiro`.
+                Err(OAuthError::Transient(
+                    "a Kiro token refreshes through refresh_kiro".to_string(),
+                ))
+            }),
             crate::base::provider::Provider::Codex => {
                 let endpoint = self.codex_endpoint.clone();
                 Box::pin(async move {
@@ -331,6 +359,20 @@ impl TokenRefresher for LiveRefresher {
                 })
             }
         }
+    }
+
+    fn refresh_kiro(&self, material: KiroRefresh) -> RefreshFuture {
+        let client = self.client.clone();
+        let endpoint = self
+            .kiro_endpoint
+            .clone()
+            .or_else(|| kiro::token_endpoint(&material.region));
+        Box::pin(async move {
+            let endpoint = endpoint.ok_or_else(|| {
+                OAuthError::Transient("Kiro login region is not a region name".to_string())
+            })?;
+            kiro::refresh_access_token_at(&client, &material, &endpoint).await
+        })
     }
 }
 
@@ -343,6 +385,9 @@ pub const NO_REFRESH_MESSAGE: &str = "offline snapshot never refreshes — token
 /// message is built before anyone knows which row it is about. It reaches a tracing event only,
 /// never a person, so offline `tcr status` shows such a row as `probe=error`.
 pub const NO_REFRESH_CODEX_MESSAGE: &str = "offline snapshot never refreshes — token expired; check the running server's TUI or re-run after `tcr login --codex --account <name>`";
+
+/// [`NO_REFRESH_MESSAGE`]'s twin for a Kiro account.
+const NO_REFRESH_KIRO_MESSAGE: &str = "offline snapshot never refreshes — token expired; check the running server's TUI or re-run after `tcr login --from-kiro`";
 
 /// A refresher that NEVER contacts the OAuth token endpoint: every attempt fails
 /// with [`NO_REFRESH_MESSAGE`] (a *transient* error, so it never falsely sidelines
@@ -363,12 +408,19 @@ impl TokenRefresher for NoRefresh {
         let message = match provider {
             crate::base::provider::Provider::Anthropic => NO_REFRESH_MESSAGE,
             crate::base::provider::Provider::Codex => NO_REFRESH_CODEX_MESSAGE,
+            crate::base::provider::Provider::Kiro => NO_REFRESH_KIRO_MESSAGE,
         };
         Box::pin(async move { Err(OAuthError::Transient(message.to_string())) })
+    }
+
+    fn refresh_kiro(&self, _material: KiroRefresh) -> RefreshFuture {
+        Box::pin(async { Err(OAuthError::Transient(NO_REFRESH_KIRO_MESSAGE.to_string())) })
     }
 }
 
 pub mod codex;
+pub mod kiro;
+pub use kiro::KiroRefresh;
 mod profile;
 #[cfg(test)]
 mod tests;

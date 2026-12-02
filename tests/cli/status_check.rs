@@ -64,6 +64,7 @@ impl UsageProber for HealthyProber {
                 extra_usage_usd: None,
                 codex: None,
                 claude_resets: None,
+                kiro: None,
             })
         })
     }

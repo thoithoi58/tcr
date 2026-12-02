@@ -19,7 +19,7 @@ use super::client_error::{ClientError, ErrorKind};
 use super::{
     ServedBy, bad_gateway, build_response, codex_credential_refused_message, codex_error_body,
     codex_error_response, codex_model_unavailable_response, codex_refused_pool_response,
-    credential_refused_response, every_attempt_transport_failed, offline_unavailable,
+    credential_refused_response, every_attempt_transport_failed, json_headers, offline_unavailable,
 };
 
 /// What every attempt of one request came back with, counted across the whole ladder.
@@ -65,6 +65,10 @@ pub(super) struct Tally {
     pub(super) account_access_blocks: usize,
     pub(super) codex_access_read_failures: usize,
     pub(super) last_account_access_block: Option<(HeaderMap, Bytes)>,
+    /// Kiro 400s on bridged Claude turns, and the last one as the Anthropic error body to
+    /// forward when every answer was one.
+    pub(super) bridged_400s: usize,
+    pub(super) last_bridged_400: Option<Bytes>,
 }
 
 impl Tally {
@@ -97,6 +101,17 @@ impl Tally {
                 provider,
                 self.transport_failures,
                 self.unknown_outcome_transport_failure,
+            ));
+        }
+        if self.bridged_400s > 0
+            && self.bridged_400s == self.upstream_responses
+            && let Some(body) = self.last_bridged_400.take()
+        {
+            return Some(build_response(
+                StatusCode::BAD_REQUEST,
+                &json_headers(),
+                Body::from(body),
+                ServedBy::PooledAccount,
             ));
         }
         if !self.model_refusals.is_empty() {
@@ -177,6 +192,8 @@ impl Tally {
                 }
             }
             Provider::Anthropic => {}
+            // The refused-pool answer is a ChatGPT one.
+            Provider::Kiro => {}
         }
         None
     }
@@ -219,7 +236,12 @@ pub(super) struct Wants<'a> {
     pub(super) model: Option<&'a str>,
     /// The session key affinity pins on, if any.
     pub(super) session_key: Option<u64>,
+    /// The request's provider, as `handle` decided it (`Provider::of_request`), and what a Kiro
+    /// row must offer to bridge it.
+    pub(super) provider: crate::base::provider::ProviderAsk<'a>,
     pub(super) path: &'a str,
+    /// The request's `x-amz-target`, which names a Kiro call's operation.
+    pub(super) target: Option<&'a str>,
     /// The raw per-connection key, the noise-routing grain.
     pub(super) conn_key: Option<u64>,
     pub(super) group: Option<&'a str>,
@@ -349,7 +371,9 @@ impl Ladder {
                 now,
                 wants.model,
                 wants.session_key,
+                wants.provider,
                 wants.path,
+                wants.target,
                 wants.conn_key,
                 wants.group,
             ),
@@ -379,7 +403,13 @@ impl Ladder {
                 manager.warm_window(wants.session_key),
             ),
             None if strict_group.is_none() && manager.revalidation_serve_enabled() => manager
-                .select_revalidation(&self.tried, now, wants.model, wants.session_key, wants.path),
+                .select_revalidation(
+                    &self.tried,
+                    now,
+                    wants.model,
+                    wants.session_key,
+                    wants.provider,
+                ),
             None => None,
         }
     }
@@ -596,6 +626,12 @@ impl Ladder {
     pub(super) fn account_access_blocked(&mut self, answer: Option<(HeaderMap, Bytes)>) {
         self.tally.account_access_blocks += 1;
         self.tally.last_account_access_block = answer;
+    }
+
+    /// Kiro refused a bridged Claude turn with a 400; `body` is its Anthropic-shaped error.
+    pub(super) fn bridged_400(&mut self, body: Bytes) {
+        self.tally.bridged_400s += 1;
+        self.tally.last_bridged_400 = Some(body);
     }
 
     pub(super) fn refused_403(&mut self, idx: usize, name: Option<String>) {

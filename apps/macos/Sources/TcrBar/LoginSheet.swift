@@ -78,6 +78,13 @@ struct LoginSheet: View {
                     .font(V4.font(V4.dimSize))
                     .foregroundStyle(Tok.link)
                     .help(CodexSignInCopy.importLinkHelp)
+                // A link, not a fourth button: four do not fit the sheet's row. tcr has
+                // no Kiro sign-in of its own, so the Kiro account is this import.
+                Button(KiroSignInCopy.importLink) { onChoose(.kiroImport(account: nil)) }
+                    .buttonStyle(.plain)
+                    .font(V4.font(V4.dimSize))
+                    .foregroundStyle(Tok.link)
+                    .help(KiroSignInCopy.importLinkHelp)
             }
             // Why the codex a person picked cannot be used, under tcr's reason, so
             // the refusal and the way out read together.
@@ -199,6 +206,8 @@ struct LoginSheet: View {
                 return CodexSignInCopy.savedTitle(account: account, relogin: row != nil)
             case .codexImport:
                 return CodexSignInCopy.importedTitle(account: account)
+            case .kiroImport(let row):
+                return KiroSignInCopy.importedTitle(account: account, relogin: row != nil)
             case .claude, nil:
                 return "Signed in as \(account)"
             }
@@ -224,6 +233,7 @@ struct LoginSheet: View {
             switch facts.request {
             case .codex: return CodexSignInCopy.openingDetail
             case .codexImport: return nil
+            case .kiroImport: return KiroSignInCopy.openingDetail
             case .claude, nil: return "Asking tcr for the sign-in link."
             }
         case .waitingForBrowser:
@@ -241,6 +251,8 @@ struct LoginSheet: View {
                 return CodexSignInCopy.importedDetail(
                     plan: facts.savedPlan, shortPath: HomePath.short(home, home: displayHome),
                     bundledTcrWithoutCLI: facts.bundledTcrWithoutCLI)
+            case .kiroImport:
+                return KiroSignInCopy.importedDetail
             case .claude, nil:
                 // Deliberately says what is and is not live: an account added
                 // through the running proxy serves immediately, while the panel's

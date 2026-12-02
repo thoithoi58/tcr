@@ -73,7 +73,7 @@ struct Agg {
     cache_write: u64,
     cache_read: u64,
     cost_nanos: u64,
-    /// The Codex lines no price covers, which `cost_nanos` leaves out. An unpriced
+    /// The Codex and Kiro lines no price covers, which `cost_nanos` leaves out. An unpriced
     /// Claude line is not counted, so a Claude-only bucket prints the figure it
     /// always has.
     unpriced: u64,
@@ -93,6 +93,8 @@ impl Agg {
             None => match usage::line_provider(line) {
                 Provider::Anthropic => {}
                 Provider::Codex => self.unpriced += 1,
+                // A shared per-bucket count: Kiro bills credits, so no dollar price covers it.
+                Provider::Kiro => self.unpriced += 1,
             },
         }
     }

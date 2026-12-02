@@ -312,6 +312,10 @@ impl Manager {
                         crate::base::provider::Provider::Codex => {
                             unpriced.max(s.requests.saturating_sub(priced))
                         }
+                        // No dollar price covers Kiro's credits, so the same count applies.
+                        crate::base::provider::Provider::Kiro => {
+                            unpriced.max(s.requests.saturating_sub(priced))
+                        }
                     },
                     reasoning_tokens: s.reasoning_tokens,
                 }
