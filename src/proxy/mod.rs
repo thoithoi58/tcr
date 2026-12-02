@@ -4817,11 +4817,15 @@ async fn handle_request(
         // Kiro row bridges (`ProviderAsk::claude_on_kiro`): Kiro's wire out, Anthropic's back.
         let wire = manager.provider(idx).unwrap_or(provider);
         let bridged = provider == Provider::Anthropic && wire == Provider::Kiro;
+        // Bridged: the row must name its model and its profile ARN, or it cannot be sent this
+        // turn; benched, so the turn moves on rather than forwarding Kiro's refusal.
         let bridge_model = if bridged {
-            let Some(model) = request_model
-                .as_deref()
-                .and_then(|requested| manager.kiro_model_for(idx, requested))
-            else {
+            let (Some(model), Some(arn)) = (
+                request_model
+                    .as_deref()
+                    .and_then(|requested| manager.kiro_model_for(idx, requested)),
+                manager.kiro_profile_arn(idx),
+            ) else {
                 ladder.bench(idx);
                 continue;
             };
@@ -4831,7 +4835,7 @@ async fn handle_request(
                 served_model = %model.id,
                 "serving a Claude request from a Kiro account"
             );
-            Some(model)
+            Some((model, arn))
         } else {
             None
         };
@@ -4881,14 +4885,14 @@ async fn handle_request(
         // unchanged. Codex: the identity is the header set above; the body is opaque (usually
         // zstd). Every no-change path forwards the buffered `Bytes` handle by O(1) refcount
         // clone; only a genuine differing-UUID rewrite allocates.
-        let upstream_body: Option<Bytes> = if let Some(model) = &bridge_model {
+        let upstream_body: Option<Bytes> = if let Some((model, arn)) = &bridge_model {
             // An unpinned turn gets a conversation of its own.
             let key = session_key
                 .unwrap_or_else(|| getrandom::u64().unwrap_or_else(|_| crate::now_ms() as u64));
             let ctx = kiro_bridge::request::BridgeCtx {
                 conversation_id: &kiro_bridge::request::conversation_id_for(key),
                 model_id: &model.id,
-                profile_arn: &manager.kiro_profile_arn(idx).unwrap_or_default(),
+                profile_arn: arn,
             };
             match kiro_bridge::request::to_kiro_request(&body_bytes, &ctx) {
                 Ok(body) => Some(body),
@@ -5986,7 +5990,10 @@ async fn handle_request(
         // A history bound elsewhere and answered here has moved here: re-bind its tokens, or the
         // next full-history request is held back to the old account's cold cache once it
         // recovers (`Manager::rebind_served_history`).
-        if status.is_success() && minted.is_some_and(|(bound_idx, _)| bound_idx != idx) {
+        // Never to a bridged Kiro row: it mints nothing and cannot read signed thinking, so the
+        // binding stays with the account that signed it.
+        if status.is_success() && !bridged && minted.is_some_and(|(bound_idx, _)| bound_idx != idx)
+        {
             manager.rebind_served_history(
                 &bound.tokens,
                 idx,
@@ -6028,7 +6035,7 @@ async fn handle_request(
             up_headers
         };
         let mut upstream_body = match &bridge_model {
-            Some(model) if status.is_success() => {
+            Some((model, _)) if status.is_success() => {
                 futures::future::Either::Left(Box::pin(kiro_bridge::reply::translate_stream(
                     resp.bytes_stream(),
                     kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),

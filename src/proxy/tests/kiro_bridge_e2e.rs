@@ -5,6 +5,7 @@
 use super::*;
 use crate::base::provider::KIRO_CHAT_TARGET;
 use crate::records::kiro_probe::KiroModel;
+use crate::stores::bound_tokens::BoundTokenKind;
 use serde_json::Value;
 use std::collections::VecDeque;
 
@@ -68,6 +69,18 @@ fn bridge_fleet(
     on: bool,
     max_input: u64,
 ) -> Arc<Manager> {
+    bridge_fleet_with(anthropic, kiro, rows, on, max_input, |_| {})
+}
+
+/// [`bridge_fleet`] with a hook to edit the config after the rows are set up.
+fn bridge_fleet_with(
+    anthropic: &StubAddr,
+    kiro: &StubAddr,
+    rows: &[bool],
+    on: bool,
+    max_input: u64,
+    configure: impl FnOnce(&mut Config),
+) -> Arc<Manager> {
     let names: Vec<String> = (0..rows.len())
         .map(|i| format!("user{i}@example.com"))
         .collect();
@@ -85,6 +98,7 @@ fn bridge_fleet(
         }
         config.kiro_upstream = Some(kiro.url());
         config.kiro_serves_claude = on;
+        configure(config);
     });
     for (i, &is_kiro) in rows.iter().enumerate() {
         if is_kiro {
@@ -305,6 +319,50 @@ async fn key_off_is_byte_identical() {
         &body[..],
         br#"{"usage":{"input_tokens":1,"output_tokens":1}}"#
     );
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+}
+
+/// A bridged 2xx leaves the history's binding where it was: a Kiro row mints nothing and cannot
+/// read signed thinking, so re-binding to it would lose the steer back to the signer.
+#[tokio::test]
+async fn bridged_reply_leaves_bound_owner_unchanged() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    // Cold, so the signer does not hold the turn and the pick (Kiro first) serves it.
+    let two_hours_ago = crate::now_ms() - 2 * 60 * 60 * 1000;
+    manager.record_bound_tokens(
+        &[(BoundTokenKind::ThinkingSignature, "sig_bridge".to_string())],
+        1,
+        two_hours_ago,
+    );
+    let body = thinking_turn_body_for("claude-opus-5-5", "sess-bridge", &["sig_bridge"]);
+    let response = post(Arc::clone(&manager), "/v1/messages", &body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 1, "the Kiro row served the turn");
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        manager
+            .bound_token_account(&["sig_bridge".to_string()])
+            .map(|(idx, _)| idx),
+        Some(1),
+        "the history stays bound to the account that signed it"
+    );
+}
+
+/// A Kiro row with no profile ARN cannot be sent a chat call; the turn goes to Anthropic.
+#[tokio::test]
+async fn kiro_row_without_arn_is_skipped() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet_with(&anthropic, &kiro, &[true, false], true, 200_000, |config| {
+        config.accounts[0].kiro_profile_arn = None;
+    });
+    let response = post(manager, "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(stub.seen().len(), 0);
     assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
 }
