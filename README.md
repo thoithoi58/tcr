@@ -87,14 +87,13 @@ script again.
 
 | Platform | `tcr` CLI | TcrBar menu-bar app |
 |---|---|---|
-| macOS, Apple silicon (`aarch64-apple-darwin`) | prebuilt | yes |
-| macOS, Intel (`x86_64-apple-darwin`) | prebuilt | yes |
-| Linux x86_64, musl (`x86_64-unknown-linux-musl`) | prebuilt | no |
-| Linux aarch64, musl (`aarch64-unknown-linux-musl`) | prebuilt | no |
-| Anything else | build from source | no |
+| macOS, Apple silicon (`aarch64-apple-darwin`) | prebuilt | [build it yourself](#build-tcrbar-yourself) |
+| macOS, Intel | build from source | [build it yourself](#build-tcrbar-yourself) |
+| Linux, anything else | build from source | no |
 
-The Linux builds are static musl binaries, so they run on both Alpine and glibc systems. TcrBar and
-`tcr ui` are macOS-only.
+This fork publishes a prebuilt `tcr` for Apple silicon Macs only; on any other platform the
+installers stop with no download, so build from source as shown above. TcrBar and `tcr ui` are
+macOS-only.
 
 To make a plain `claude` go through tcr, run one of these. Both refuse to overwrite a `claude`
 alias, function or base URL you already have, and both take `--remove`.

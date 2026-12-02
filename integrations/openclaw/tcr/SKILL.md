@@ -54,14 +54,14 @@ editing `openclaw.json`, and before starting the Gateway through the launcher.
 
 Download a release archive and its checksum from the
 [release page](https://github.com/thoithoi58/tcr/releases/latest), check the archive, then extract it.
-This example uses Apple silicon. The archives are `tcr-aarch64-apple-darwin`,
-`tcr-x86_64-apple-darwin`, `tcr-aarch64-unknown-linux-musl` and `tcr-x86_64-unknown-linux-musl`.
+Releases ship one archive, `tcr-aarch64-apple-darwin`, for Apple silicon Macs; on any other
+platform, build tcr from source (see the repository README).
 
 ```bash
 a=tcr-aarch64-apple-darwin.tar.xz
 curl -LO "https://github.com/thoithoi58/tcr/releases/latest/download/$a"
 curl -LO "https://github.com/thoithoi58/tcr/releases/latest/download/$a.sha256"
-shasum -a 256 -c "$a.sha256"         # expect "OK"; on Linux: sha256sum -c "$a.sha256"
+shasum -a 256 -c "$a.sha256"         # expect "OK"
 tar -xf "$a"
 mv tcr-aarch64-apple-darwin/tcr ~/.local/bin/tcr   # any directory on your PATH
 ```
