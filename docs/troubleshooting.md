@@ -263,6 +263,11 @@ large for that model's input limit goes to Anthropic instead
 ([`cli.md`](cli.md#claude-code-on-a-kiro-account)). To stop it, set `kiroServesClaude` to `false` or
 remove it, then restart.
 
+**`No Claude account is configured in tcr; Kiro accounts serve only /v1/messages turns that fit
+their model.`** A 400 from a pool whose only accounts are Kiro's, for a request no Kiro account can
+take: `count_tokens`, any other path, a turn asking for web search, or a turn too large for the
+model. Waiting does not help; add a Claude account with `tcr login`.
+
 **A test on another port reached the main proxy.** Claude Code's `~/.claude/settings.json`
 `env.ANTHROPIC_BASE_URL` takes precedence over the shell variable, so `ANTHROPIC_BASE_URL=... claude`
 can silently go to the proxy on `:3456`. To point one run elsewhere, pass it in settings:

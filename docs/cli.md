@@ -659,6 +659,13 @@ chat call and converts the reply back. Only `/v1/messages` is bridged, never `co
   `claude-opus-4.5`, which may be older than the model it asked for.
 - An unmetered Kiro account takes a fair share of new sessions, not all of them.
 - Thinking blocks are dropped, and an image becomes the text `[image omitted]`.
+- `tool_choice` is not honoured, so a call that forces a tool may get text back instead.
+- A turn that asks for web search or another server tool never goes to Kiro, which would answer
+  without running it.
+- A session that moves between a Kiro account and an Anthropic one sends its whole prompt again
+  uncached, a cold prefix, as any move between accounts does.
+- A turn Kiro served has `served_model=` on its `request usage` log line, naming the Kiro model;
+  a turn Anthropic served has no such field.
 
 To turn it off, set the key to `false` or remove it, then restart.
 
