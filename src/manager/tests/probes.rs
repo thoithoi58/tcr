@@ -1184,9 +1184,9 @@ impl TokenRefresher for KiroRotates {
         Box::pin(async { Err(OAuthError::Transient("generic refresh".to_string())) })
     }
 
-    fn refresh_kiro(&self, _m: crate::clients::oauth::KiroRefresh) -> RefreshFuture {
+    fn refresh_kiro(&self, _m: oauth::KiroRefresh) -> RefreshFuture {
         Box::pin(async {
-            Ok(crate::clients::oauth::Tokens {
+            Ok(Tokens {
                 id_token: None,
                 access_token: "kiro-access-2".to_string(),
                 refresh_token: Some("kiro-refresh-2".to_string()),

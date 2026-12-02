@@ -402,7 +402,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_models_error_keeps_its_status() {
-        let stub = origin(403, r#"{}"#, Arc::new(Mutex::new(Vec::new())));
+        let stub = origin(403, "{}", Arc::new(Mutex::new(Vec::new())));
         let error = fetch_models(&client(), &stub.url(), "kiro-access-1", ARN)
             .await
             .unwrap_err();

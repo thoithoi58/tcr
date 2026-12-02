@@ -115,7 +115,9 @@ fn turns(messages: &[Value], system: &str) -> Vec<Turn> {
                 ..Turn::default()
             });
         }
-        absorb(out.last_mut().expect("just pushed"), &m["content"]);
+        if let Some(t) = out.last_mut() {
+            absorb(t, &m["content"]);
+        }
     }
     if out.last().is_none_or(|t| t.assistant) {
         out.push(Turn::default());
@@ -149,7 +151,9 @@ pub(crate) fn to_kiro_request(body: &[u8], ctx: &BridgeCtx<'_>) -> Result<Bytes,
     let messages = req["messages"].as_array().ok_or(BridgeError)?;
     let system = flatten_text(&req["system"]);
     let mut turns = turns(messages, &system);
-    let current = turns.pop().expect("turns ends on a user turn");
+    let Some(current) = turns.pop() else {
+        return Err(BridgeError);
+    };
 
     let user = |t: &Turn, tools: Vec<Value>| {
         let mut ctx_map = Map::new();

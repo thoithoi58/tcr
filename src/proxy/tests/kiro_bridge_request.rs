@@ -161,12 +161,12 @@ fn leading_assistant_gets_a_user_turn_and_images_are_marked() {
     let h = v["conversationState"]["history"].as_array().unwrap();
     assert_eq!(h.len(), 2);
     assert_eq!(h[0]["userInputMessage"]["content"], "");
-    assert!(
+    assert_eq!(
         h[1]["assistantResponseMessage"]["messageId"]
             .as_str()
             .unwrap()
-            .len()
-            == 36
+            .len(),
+        36
     );
     let cur = &v["conversationState"]["currentMessage"]["userInputMessage"];
     assert_eq!(cur["content"], "[image omitted]");
