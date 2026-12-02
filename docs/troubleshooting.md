@@ -263,6 +263,11 @@ large for that model's input limit goes to Anthropic instead
 ([`cli.md`](cli.md#claude-code-on-a-kiro-account)). To stop it, set `kiroServesClaude` to `false` or
 remove it, then restart.
 
+**A test on another port reached the main proxy.** Claude Code's `~/.claude/settings.json`
+`env.ANTHROPIC_BASE_URL` takes precedence over the shell variable, so `ANTHROPIC_BASE_URL=... claude`
+can silently go to the proxy on `:3456`. To point one run elsewhere, pass it in settings:
+`claude --settings '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:<port>"}}'`.
+
 ## `tcr login --codex` cannot find codex
 
 ```
