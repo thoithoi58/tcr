@@ -647,6 +647,21 @@ kiro-cli settings --delete api.codewhisperer.service
 
 [Troubleshooting](troubleshooting.md#a-kiro-account-says-it-needs-sign-in) has what goes wrong.
 
+#### Claude Code on a Kiro account
+
+Off by default. With `"kiroServesClaude": true` in the config (read at boot, so restart the proxy),
+a Kiro account may also serve Claude Code's `/v1/messages` requests: tcr converts each one to Kiro's
+chat call and converts the reply back. Only `/v1/messages` is bridged, never `count_tokens`.
+
+- A Kiro row serves a request only if it lists a model in the requested family (Opus, Sonnet,
+  Haiku) and the estimated input fits that model's max input tokens. Otherwise Anthropic serves it.
+- The client sees `message.model` as the Kiro model id that answered, such as `claude-sonnet-4.6` or
+  `claude-opus-4.5`, which may be older than the model it asked for.
+- An unmetered Kiro account takes a fair share of new sessions, not all of them.
+- Thinking blocks are dropped, and an image becomes the text `[image omitted]`.
+
+To turn it off, set the key to `false` or remove it, then restart.
+
 ### `--codex`: a Codex login of tcr's own
 
 ```bash

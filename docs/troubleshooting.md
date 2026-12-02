@@ -256,6 +256,13 @@ tcr does not write a refreshed token back to kiro-cli's database, so the two log
 says `No credit meter for this login`, and the account is served while it answers, with no
 figure to hold it to. That is not a failure.
 
+**Claude Code answered from an older model.** With `kiroServesClaude` on, a Kiro account can serve
+Claude Code, and `message.model` is then the Kiro model id that answered, such as `claude-opus-4.5`
+for an Opus ask, which may be older than the one requested. It is not a failure, and a request too
+large for that model's input limit goes to Anthropic instead
+([`cli.md`](cli.md#claude-code-on-a-kiro-account)). To stop it, set `kiroServesClaude` to `false` or
+remove it, then restart.
+
 ## `tcr login --codex` cannot find codex
 
 ```
