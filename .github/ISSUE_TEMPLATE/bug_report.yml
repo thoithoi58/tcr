@@ -10,7 +10,7 @@ body:
         your config file (`~/.config/tcr.json`).
         Replace them with fake values such as `alice@example.com`. Never attach the config file itself.
 
-        Many problems have an answer in [docs/troubleshooting.md](https://github.com/dhkts1/tcr/blob/main/docs/troubleshooting.md).
+        Many problems have an answer in [docs/troubleshooting.md](https://github.com/thoithoi58/tcr/blob/main/docs/troubleshooting.md).
   - type: textarea
     id: what-happened
     attributes:
@@ -67,6 +67,6 @@ body:
       label: Log lines (optional)
       description: |
         Relevant lines from the tcr log. Where it lives is in
-        [docs/cli.md](https://github.com/dhkts1/tcr/blob/main/docs/cli.md#where-the-logs-actually-go).
+        [docs/cli.md](https://github.com/thoithoi58/tcr/blob/main/docs/cli.md#where-the-logs-actually-go).
         Redact as above.
       render: text

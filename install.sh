@@ -17,11 +17,11 @@
 # look like it failed.
 set -u
 
-DIST_INSTALLER_URL="${TCR_DIST_INSTALLER_URL:-https://github.com/dhkts1/tcr/releases/latest/download/tcr-installer.sh}"
-LATEST_RELEASE_URL="${TCR_LATEST_RELEASE_URL:-https://github.com/dhkts1/tcr/releases/latest}"
-LATEST_RELEASE_API_URL="${TCR_LATEST_RELEASE_API_URL:-https://api.github.com/repos/dhkts1/tcr/releases/latest}"
-DMG_URL_BASE="${TCR_DMG_URL_BASE:-https://github.com/dhkts1/tcr/releases/download}"
-DMG_INSTALL_SCRIPT_URL="${TCR_DMG_INSTALL_SCRIPT_URL:-https://raw.githubusercontent.com/dhkts1/tcr/main/scripts/install-tcrbar-from-dmg.sh}"
+DIST_INSTALLER_URL="${TCR_DIST_INSTALLER_URL:-https://github.com/thoithoi58/tcr/releases/latest/download/tcr-installer.sh}"
+LATEST_RELEASE_URL="${TCR_LATEST_RELEASE_URL:-https://github.com/thoithoi58/tcr/releases/latest}"
+LATEST_RELEASE_API_URL="${TCR_LATEST_RELEASE_API_URL:-https://api.github.com/repos/thoithoi58/tcr/releases/latest}"
+DMG_URL_BASE="${TCR_DMG_URL_BASE:-https://github.com/thoithoi58/tcr/releases/download}"
+DMG_INSTALL_SCRIPT_URL="${TCR_DMG_INSTALL_SCRIPT_URL:-https://raw.githubusercontent.com/thoithoi58/tcr/main/scripts/install-tcrbar-from-dmg.sh}"
 APP_NAME="TcrBar"
 APPLICATIONS_DIR="${TCR_APPLICATIONS_DIR:-/Applications}"
 
@@ -109,7 +109,7 @@ fi
 # validate_release_tag, mirrored from src/verbs/update/mod.rs so this shell installer
 # and the Rust update path agree on what a safe tag looks like. The tag is
 # interpolated into a URL path below, and an unvalidated one does not stay
-# inside dhkts1/tcr: see update.rs's own doc-comment for the
+# inside thoithoi58/tcr: see update.rs's own doc-comment for the
 # concrete escape it blocks.
 validate_release_tag() {
   [ -n "$1" ] || return 1

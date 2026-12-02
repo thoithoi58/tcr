@@ -16,7 +16,7 @@ metadata:
 
 # tcr
 
-[tcr](https://github.com/dhkts1/tcr) is a local proxy that pools your own Claude and ChatGPT
+[tcr](https://github.com/thoithoi58/tcr) is a local proxy that pools your own Claude and ChatGPT
 subscriptions. For each request it picks the account with quota left, and it keeps a conversation
 on the account whose prompt cache is already warm. This skill starts OpenClaw on that pool. Claude
 turns go through the real `claude` binary and ChatGPT turns through tcr's Codex accounts, with no
@@ -53,14 +53,14 @@ editing `openclaw.json`, and before starting the Gateway through the launcher.
 ## Install tcr
 
 Download a release archive and its checksum from the
-[release page](https://github.com/dhkts1/tcr/releases/latest), check the archive, then extract it.
+[release page](https://github.com/thoithoi58/tcr/releases/latest), check the archive, then extract it.
 This example uses Apple silicon. The archives are `tcr-aarch64-apple-darwin`,
 `tcr-x86_64-apple-darwin`, `tcr-aarch64-unknown-linux-musl` and `tcr-x86_64-unknown-linux-musl`.
 
 ```bash
 a=tcr-aarch64-apple-darwin.tar.xz
-curl -LO "https://github.com/dhkts1/tcr/releases/latest/download/$a"
-curl -LO "https://github.com/dhkts1/tcr/releases/latest/download/$a.sha256"
+curl -LO "https://github.com/thoithoi58/tcr/releases/latest/download/$a"
+curl -LO "https://github.com/thoithoi58/tcr/releases/latest/download/$a.sha256"
 shasum -a 256 -c "$a.sha256"         # expect "OK"; on Linux: sha256sum -c "$a.sha256"
 tar -xf "$a"
 mv tcr-aarch64-apple-darwin/tcr ~/.local/bin/tcr   # any directory on your PATH
@@ -77,7 +77,7 @@ tcr server           # or open TcrBar on macOS, which runs it for you
 
 On macOS, TcrBar is the menu-bar app that runs the proxy and shows every account. Get it from
 [the website](https://dhkts1.github.io/) or as
-[`TcrBar.dmg`](https://github.com/dhkts1/tcr/releases/latest/download/TcrBar.dmg), signed and
+[`TcrBar.dmg`](https://github.com/thoithoi58/tcr/releases/latest/download/TcrBar.dmg), signed and
 notarized by Apple. It runs its own copy of tcr, so this skill still needs the CLI above on your
 PATH.
 
@@ -150,4 +150,4 @@ request count moved, and exits non-zero if tcr did not serve both.
 - Use a model ChatGPT accounts accept. `openai/gpt-5.5` is refused on a ChatGPT account; use a
   model your `codex` CLI runs.
 
-More detail: https://github.com/dhkts1/tcr/blob/main/docs/openclaw.md
+More detail: https://github.com/thoithoi58/tcr/blob/main/docs/openclaw.md

@@ -117,7 +117,7 @@ Flags:
 `SUFeedURL` (in `apps/macos/scripts/build-tcrbar.sh`) is now a FIXED location:
 
 ```
-https://raw.githubusercontent.com/dhkts1/tcr/gh-pages/appcast.xml
+https://raw.githubusercontent.com/thoithoi58/tcr/gh-pages/appcast.xml
 ```
 
 It used to be `.../releases/latest/download/appcast.xml`, and `/releases/latest/`
@@ -355,7 +355,7 @@ when cargo-dist creates the release, so the guard never fires.
 Either mark the tag prerelease by hand right after pushing it:
 
 ```sh
-gh release edit vX.Y.Z --prerelease --repo dhkts1/tcr
+gh release edit vX.Y.Z --prerelease --repo thoithoi58/tcr
 ```
 
 — stage 9 clears the flag itself once the assets are up — or push the tag only when you are ready to

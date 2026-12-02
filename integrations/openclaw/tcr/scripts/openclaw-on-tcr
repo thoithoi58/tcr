@@ -6,7 +6,7 @@ set -euo pipefail
 port=${TCR_PORT:-3456}
 ca="$HOME/.config/tcr-ca.pem"
 
-command -v tcr >/dev/null || { echo "openclaw-on-tcr: tcr is not on PATH; see https://github.com/dhkts1/tcr#install" >&2; exit 2; }
+command -v tcr >/dev/null || { echo "openclaw-on-tcr: tcr is not on PATH; see https://github.com/thoithoi58/tcr#install" >&2; exit 2; }
 command -v openclaw >/dev/null || { echo "openclaw-on-tcr: openclaw is not on PATH" >&2; exit 2; }
 tcr sessions --json >/dev/null 2>&1 || { echo "openclaw-on-tcr: no tcr proxy is running; start it with \`tcr server\` (or open TcrBar)" >&2; exit 3; }
 [ -r "$ca" ] || { echo "openclaw-on-tcr: tcr's CA is missing at $ca; start \`tcr server\` once to create it" >&2; exit 3; }

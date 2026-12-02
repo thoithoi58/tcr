@@ -66,7 +66,7 @@ cat >"$tmp" <<'HEADER'
 # passes the install directory as TEAMCLAUDE_RS_UNMANAGED_INSTALL. This header
 # maps the old install-location names to the new ones; everything after it is
 # this release's own tcr-installer.sh, unchanged. Built by
-# apps/macos/scripts/build-compat-installer.sh in dhkts1/tcr.
+# apps/macos/scripts/build-compat-installer.sh in thoithoi58/tcr.
 unset TCR_INSTALL_DIR TCR_UNMANAGED_INSTALL TCR_DOWNLOAD_URL \
   TCR_INSTALLER_GHE_BASE_URL TCR_INSTALLER_GITHUB_BASE_URL TCR_GITHUB_TOKEN
 if [ -n "${TEAMCLAUDE_RS_UNMANAGED_INSTALL:-}" ]; then
