@@ -276,6 +276,7 @@ async fn quota_state_does_not_change_a_delete() {
                 codex: None,
                 claude_resets: None,
                 kiro: None,
+                monthly_credits: None,
             },
         );
     }

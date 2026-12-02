@@ -219,7 +219,14 @@ impl Manager {
                 // windows decides near-limit vs exhausted. Status stays "active" —
                 // being quota-parked is not a dead credential.
                 let threshold = a.switch_threshold.unwrap_or(self.global_threshold);
-                let gating = [five_hour, seven_day]
+                // A credit-only seat's monthly cap gates like a window (`Quota::is_near`), and
+                // Anthropic's own "spent" verdict reads as full.
+                let monthly = a
+                    .quota
+                    .monthly_credits
+                    .as_ref()
+                    .map(|c| if c.limit_reached { 1.0 } else { c.fraction() });
+                let gating = [five_hour, seven_day, monthly]
                     .into_iter()
                     .flatten()
                     .reduce(f64::max);

@@ -964,6 +964,7 @@ fn anthropic_rows_serialize_with_no_new_key() {
             codex_home: Some("/Users/example/.codex".to_string()),
             token_sync_pending: true,
             banked_resets: None,
+            monthly_credits: None,
             auto_reset: None,
             reset_credits: Some(tcr_status_wire::ResetCredits {
                 available_count: 3,

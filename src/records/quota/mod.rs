@@ -154,6 +154,11 @@ pub struct Quota {
     /// `Some(false)` for a login that answered `FEATURE_NOT_SUPPORTED`, `None` before any probe
     /// answered and on every other provider's row.
     pub kiro_metered: Option<bool>,
+    /// A credit-only Claude seat's monthly cap, from its last successful usage read
+    /// ([`crate::records::probe::Usage::monthly_credits`]). `None` on every other row. It is not
+    /// a window: it has no reset date, so it gates only while a read says it is spent or at
+    /// threshold, and the next read frees it.
+    pub monthly_credits: Option<tcr_status_wire::MonthlyCredits>,
 }
 
 /// A generic view over "case-insensitive header name → value" so the same
@@ -332,6 +337,11 @@ impl Quota {
         }
         if let Some(w) = self.seven_day
             && w.effective(now) >= threshold
+        {
+            return true;
+        }
+        if let Some(c) = &self.monthly_credits
+            && (c.limit_reached || c.fraction() >= threshold)
         {
             return true;
         }
@@ -559,6 +569,7 @@ impl Quota {
                     .claude_resets
                     .as_ref()
                     .map(crate::records::claude_resets::ClaudeResetBank::wire),
+                monthly_credits: self.monthly_credits.clone(),
                 ..crate::records::stats::CodexFacts::default()
             },
             // Kiro: its one monthly credit window rides the weekly slot, or none when the login
@@ -652,6 +663,10 @@ impl Quota {
         // not carry included. A Codex read carries `codex` facts and says nothing about them.
         if usage.codex.is_none() {
             self.claude_resets.clone_from(&usage.claude_resets);
+        }
+        // Only an Anthropic read speaks to it; a Codex or Kiro reading leaves it alone.
+        if usage.codex.is_none() && usage.kiro.is_none() {
+            self.monthly_credits.clone_from(&usage.monthly_credits);
         }
         // A Codex probe's facts (an Anthropic probe carries none). Its windows are the plan's
         // and outrank the headers' from now on (`CodexQuotaFacts::windows`); its spend control

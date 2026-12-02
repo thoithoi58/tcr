@@ -502,6 +502,20 @@ fn auto_reset_token(last: Option<&tcr_status_wire::AutoReset>) -> String {
     })
 }
 
+/// ` month=25.50/100.00USD` (` month=…USD!` once Anthropic says the cap is spent): a
+/// credit-only Claude seat's monthly cap. Empty on every other row.
+pub(super) fn monthly_credits_token(credits: Option<&tcr_status_wire::MonthlyCredits>) -> String {
+    credits.map_or_else(String::new, |c| {
+        format!(
+            " month={:.2}/{:.2}{}{}",
+            c.used,
+            c.limit,
+            c.currency,
+            if c.limit_reached { "!" } else { "" }
+        )
+    })
+}
+
 /// `Dec 10`: the UTC day of a Unix-ms instant.
 fn utc_day(ms: i64) -> Option<String> {
     let at = OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()?;
@@ -518,7 +532,8 @@ fn utc_day(ms: i64) -> Option<String> {
 pub(super) fn codex_tail(a: &AccountSnapshot) -> String {
     match a.provider {
         Provider::Anthropic => {
-            return claude_resets_token(a.codex.banked_resets.as_ref())
+            return monthly_credits_token(a.codex.monthly_credits.as_ref())
+                + &claude_resets_token(a.codex.banked_resets.as_ref())
                 + &auto_reset_token(a.codex.auto_reset.as_ref());
         }
         // Every token below is a Codex fact.
@@ -727,10 +742,15 @@ pub(super) fn account_status_rows_at(
             let (facts, row_route, row_traffic) = match a.provider {
                 Provider::Anthropic => (
                     CodexFacts {
-                        quota_windows: a
-                            .five_hour_absent_on_plan
-                            .then(|| vec!["sevenDay".to_string()]),
+                        // A credit-only seat has no window at all: its meter is the monthly cap.
+                        quota_windows: if a.codex.monthly_credits.is_some() {
+                            Some(Vec::new())
+                        } else {
+                            a.five_hour_absent_on_plan
+                                .then(|| vec!["sevenDay".to_string()])
+                        },
                         banked_resets: a.codex.banked_resets.clone(),
+                        monthly_credits: a.codex.monthly_credits.clone(),
                         auto_reset: a.codex.auto_reset.clone(),
                         ..CodexFacts::default()
                     },
@@ -1057,6 +1077,7 @@ pub(super) fn account_status_rows_at(
                 credits: facts.credits,
                 reset_credits: facts.reset_credits,
                 banked_resets: facts.banked_resets,
+                monthly_credits: facts.monthly_credits,
                 auto_reset: facts.auto_reset,
                 login_error: facts.login_error,
                 codex_home: facts.codex_home,

@@ -684,6 +684,9 @@ pub struct AccountStatus {
     /// [`CodexFacts::banked_resets`]: a Claude row's banked limit resets, without grant ids.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banked_resets: Option<tcr_status_wire::BankedResets>,
+    /// [`CodexFacts::monthly_credits`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_credits: Option<tcr_status_wire::MonthlyCredits>,
     /// [`CodexFacts::auto_reset`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_reset: Option<tcr_status_wire::AutoReset>,
@@ -893,6 +896,7 @@ impl StatusPayload {
                 credits: a.codex.credits.clone(),
                 reset_credits: a.codex.reset_credits.clone(),
                 banked_resets: a.codex.banked_resets.clone(),
+                monthly_credits: a.codex.monthly_credits.clone(),
                 auto_reset: a.codex.auto_reset.clone(),
                 login_error: a.codex.login_error.clone(),
                 codex_home: a.codex.codex_home.clone(),
@@ -1045,6 +1049,7 @@ impl StatusPayload {
                         credits: a.credits,
                         reset_credits: a.reset_credits,
                         banked_resets: a.banked_resets,
+                        monthly_credits: a.monthly_credits,
                         auto_reset: a.auto_reset,
                         login_error: a.login_error,
                         codex_home: a.codex_home,

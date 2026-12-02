@@ -293,13 +293,14 @@ extension Account {
     }
 
     /// `no usage windows`, across both meter slots of a Codex line whose plan has
-    /// said it reports no window at all, and `no credit meter` on a Kiro line whose
-    /// login has none; `nil` on every other line. Not before a probe has said so:
+    /// said it reports no window at all, `no credit meter` on a Kiro line whose
+    /// login has none, and a credit-only Claude seat's monthly cap
+    /// (`$25.50 / $100 this month`); `nil` on every other line. Not before a probe has said so:
     /// until then the row is unmeasured, like any other.
     public var lineNoWindowsText: String? {
         guard quotaWindows == [], hasQuotaEvidence else { return nil }
         switch provider {
-        case .anthropic: return nil
+        case .anthropic: return monthlyCredits?.lineText
         case .codex: return "no usage windows"
         case .kiro: return "no credit meter"
         }

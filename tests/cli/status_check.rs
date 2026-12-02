@@ -65,6 +65,7 @@ impl UsageProber for HealthyProber {
                 codex: None,
                 claude_resets: None,
                 kiro: None,
+                monthly_credits: None,
             })
         })
     }
