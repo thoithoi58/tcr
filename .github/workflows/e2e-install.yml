@@ -38,7 +38,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        # This fork releases a prebuilt tcr for Apple silicon only (dist-workspace.toml), and
+        # macos-latest is Apple silicon. On Linux the README line has nothing to download.
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -57,15 +59,8 @@ jobs:
         run: |
           "${{ github.workspace }}/tcr-bin/bin/tcr" --version
 
-      - name: TcrBar is installed and launches (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          test -d /Applications/TcrBar.app || { echo "FAIL: /Applications/TcrBar.app missing"; exit 1; }
-          codesign --verify --deep --strict /Applications/TcrBar.app
-          open -b io.github.thoithoi58.tcrbar
-          for i in $(seq 1 30); do pgrep -x TcrBar >/dev/null && break; sleep 1; done
-          pgrep -x TcrBar >/dev/null || { echo "FAIL: TcrBar did not start"; exit 1; }
-          echo "PASS: TcrBar installed, signature valid, process running"
+      # No TcrBar check: this fork's releases carry no signed .dmg, so install.sh skips the app
+      # (README § "Build TcrBar yourself").
 
   first-run:
     name: first-run (${{ matrix.os }})
