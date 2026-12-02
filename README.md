@@ -49,10 +49,9 @@ Claude traffic would have cost.
 curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/thoithoi58/tcr/main/install.sh | sh
 ```
 
-This installs the `tcr` CLI. On macOS it also installs TcrBar, the menu-bar app, from the `.dmg` on
-the [release page](https://github.com/thoithoi58/tcr/releases/latest); set `TCR_SKIP_UI=1` to skip
-that. The installer then opens TcrBar, so look for its icon at the top right of the screen; set
-`TCR_NO_LAUNCH=1` to stop that (it is skipped anyway under CI and SSH).
+This installs the `tcr` CLI. This fork's releases carry no signed TcrBar `.dmg`, so on macOS the
+installer skips the menu-bar app and says so; [build TcrBar yourself](#build-tcrbar-yourself)
+instead. Set `TCR_SKIP_UI=1` to skip that step silently.
 
 To install only the `tcr` CLI, on any platform, use the release's own installer:
 
@@ -68,6 +67,23 @@ because [macOS kills a running `tcr` that `cp` writes over](CONTRIBUTING.md#inst
 cargo build --release
 scripts/install-cli.sh          # places `tcr` at ~/.local/bin/tcr by default
 ```
+
+### Build TcrBar yourself
+
+TcrBar, the macOS menu-bar app, is not published as a download here: a `.dmg` that other Macs will
+open has to be signed with an Apple Developer ID and notarized. Build it from a checkout instead.
+You need macOS, Xcode and Rust:
+
+```sh
+git clone https://github.com/thoithoi58/tcr && cd tcr
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer bash apps/macos/scripts/install.sh
+```
+
+The script builds the app with its own bundled `tcr`, signs it ad hoc, installs it to
+`/Applications/TcrBar.app` and opens it. If TcrBar is already running it is quit first, and the
+proxy it supervises stops with it, so pick a quiet moment. An ad-hoc signature changes on every
+build, so "Launch at login" may need turning on again after a rebuild. To update, pull and run the
+script again.
 
 | Platform | `tcr` CLI | TcrBar menu-bar app |
 |---|---|---|
