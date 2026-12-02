@@ -980,6 +980,10 @@ pub struct Config {
     /// only: it points the Kiro hosts at a stub. Absent means the real hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kiro_upstream: Option<String>,
+    /// Whether a Kiro row may serve a Claude `/v1/messages` request, converted to Kiro's chat
+    /// call. Off by default; boot-time.
+    #[serde(default)]
+    pub kiro_serves_claude: bool,
     #[serde(default = "default_switch_threshold")]
     pub switch_threshold: f64,
     /// Override for the Fable weekly bucket (`7d_oi`) alone. `None` (absent from

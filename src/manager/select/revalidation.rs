@@ -59,14 +59,16 @@ impl Manager {
     /// serve may land on, ahead of every other gate. A mixed fleet whose Anthropic
     /// half reads over the threshold has its idle accounts on the OTHER provider,
     /// and the least-utilized pick below would otherwise reach for exactly those.
-    pub fn select_revalidation(
+    pub fn select_revalidation<'a>(
         &self,
         tried: &HashSet<usize>,
         now: OffsetDateTime,
         model: Option<&str>,
         affinity: Option<u64>,
-        provider: crate::base::provider::Provider,
+        provider_ask: impl Into<crate::base::provider::ProviderAsk<'a>>,
     ) -> Option<usize> {
+        let provider_ask = provider_ask.into();
+        let provider = provider_ask.provider;
         // Live-reload group membership/settings — same call `select_with_group`
         // makes, so a session revalidated through THIS path also sees a just-
         // reserved group and re-keys (bridge's pin-reclaim-via-reload case).
@@ -104,7 +106,7 @@ impl Manager {
             now,
             now_ms,
             is_fable,
-            provider,
+            provider_ask,
             group: None,
             groups: &groups,
             // A locked provider never reaches this fallback: the proxy answers it first.
@@ -164,7 +166,23 @@ impl Manager {
                 // the opposite decision on the identical fact and documents why
                 // (see its affinity fast-path); the two now agree.
                 if accounts.get(idx).is_some_and(|a| {
-                    Self::account_hard_ok(a, now_ms, None, &groups.reserved, &groups.parked, warm)
+                    // A pin on an account that cannot answer this conversation at all (the
+                    // other provider) is a divert, as in `select_with_group`; one whose model
+                    // is too small for it is gone for it and re-keys.
+                    let ask = if Self::serves(a, &provider_ask.any_size()) {
+                        provider_ask
+                    } else {
+                        a.provider.into()
+                    };
+                    Self::account_hard_ok(
+                        a,
+                        &ask,
+                        now_ms,
+                        None,
+                        &groups.reserved,
+                        &groups.parked,
+                        warm,
+                    )
                 }) {
                     keep_pin = Some(idx);
                     pin_until_ms = accounts

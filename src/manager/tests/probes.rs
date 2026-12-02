@@ -1106,3 +1106,192 @@ async fn probe_transport_failure_is_visible_error() {
         "a transport failure must stay a visible error, not a soft busy"
     );
 }
+
+/// A Kiro management origin answering both reads a probe pass makes, told apart by target.
+fn kiro_management_origin(
+    models: Arc<AtomicUsize>,
+) -> crate::test_support::stub_upstream::StubAddr {
+    let app = axum::Router::new().fallback(axum::routing::any(
+        move |req: axum::extract::Request| {
+            let models = Arc::clone(&models);
+            async move {
+                let target = req.headers()["x-amz-target"].to_str().unwrap().to_string();
+                if target == crate::records::kiro_probe::KIRO_MODELS_TARGET {
+                    models.fetch_add(1, Ordering::SeqCst);
+                    r#"{"models":[{"modelId":"claude-opus-4.5","tokenLimits":{"maxInputTokens":200000}}]}"#
+                } else {
+                    r#"{"usageBreakdownList":[{"resourceType":"CREDIT","currentUsage":1,"usageLimit":10}]}"#
+                }
+            }
+        },
+    ));
+    crate::test_support::stub_upstream::http(app)
+}
+
+#[tokio::test]
+async fn kiro_probe_refreshes_models() {
+    let arn = "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE";
+    let fetches = Arc::new(AtomicUsize::new(0));
+    let stub = kiro_management_origin(Arc::clone(&fetches));
+    let kiro = Account {
+        provider: crate::base::provider::Provider::Kiro,
+        access_token: "kiro-access-1".to_string(),
+        expires_at: Some(crate::now_ms() + 3_600_000),
+        kiro_profile_arn: Some(arn.to_string()),
+        ..account("alice@example.com", 0)
+    };
+    let prober = LiveUsageProber::new().with_kiro_base(Some(stub.url()));
+    let manager = build_manager_with_prober(
+        config_with(vec![kiro]),
+        counting_refresher(),
+        Arc::new(prober),
+    );
+    assert!(manager.kiro_model_for(0, "claude-opus-5-5").is_none());
+    manager.probe_account(0).await;
+    let model = manager.kiro_model_for(0, "claude-opus-5-5").unwrap();
+    assert_eq!(
+        (model.id.as_str(), model.max_input_tokens),
+        ("claude-opus-4.5", 200_000)
+    );
+    assert_eq!(fetches.load(Ordering::SeqCst), 1);
+}
+
+const KIRO_ARN: &str = "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE";
+
+fn kiro_row() -> Account {
+    Account {
+        provider: crate::base::provider::Provider::Kiro,
+        access_token: "kiro-access-1".to_string(),
+        refresh_token: Some("kiro-refresh-1".to_string()),
+        expires_at: Some(crate::now_ms() + 3_600_000),
+        kiro_profile_arn: Some(KIRO_ARN.to_string()),
+        kiro_region: Some("us-east-1".to_string()),
+        kiro_client_id: Some("kiro-client-1".to_string()),
+        kiro_client_secret: Some("kiro-secret-1".to_string()),
+        kiro_client_secret_expires_at: Some(crate::now_ms() + 90 * 24 * 3_600_000),
+        ..account("alice@example.com", 0)
+    }
+}
+
+/// Refreshes every Kiro login to `kiro-access-2`.
+struct KiroRotates;
+impl TokenRefresher for KiroRotates {
+    fn refresh(
+        &self,
+        _provider: crate::base::provider::Provider,
+        _refresh_token: String,
+    ) -> RefreshFuture {
+        Box::pin(async { Err(OAuthError::Transient("generic refresh".to_string())) })
+    }
+
+    fn refresh_kiro(&self, _m: oauth::KiroRefresh) -> RefreshFuture {
+        Box::pin(async {
+            Ok(Tokens {
+                id_token: None,
+                access_token: "kiro-access-2".to_string(),
+                refresh_token: Some("kiro-refresh-2".to_string()),
+                expires_at_ms: crate::now_ms() + 3_600_000,
+            })
+        })
+    }
+}
+
+/// A Kiro prober that rejects `kiro-access-1` on the usage read with a 401, and answers each
+/// model read from `models` (popped in order), recording the bearer it was asked with.
+struct ScriptedKiroProber {
+    models: Mutex<VecDeque<Result<Vec<crate::records::kiro_probe::KiroModel>, ProbeError>>>,
+    model_tokens: Mutex<Vec<String>>,
+}
+
+impl UsageProber for ScriptedKiroProber {
+    fn probe(&self, credential: crate::records::probe::ProbeCredential) -> ProbeFuture {
+        let rejected = credential.access_token == "kiro-access-1";
+        Box::pin(async move {
+            if rejected {
+                Err(ProbeError {
+                    status: Some(401),
+                    message: "expired".into(),
+                    retry_after_secs: None,
+                })
+            } else {
+                Ok(Usage::default())
+            }
+        })
+    }
+
+    fn models(
+        &self,
+        credential: crate::records::probe::ProbeCredential,
+    ) -> crate::records::probe::ModelsFuture {
+        self.model_tokens
+            .lock()
+            .unwrap()
+            .push(credential.access_token);
+        let next = self.models.lock().unwrap().pop_front().unwrap();
+        Box::pin(async move { next })
+    }
+}
+
+fn opus(tokens: u64) -> crate::records::kiro_probe::KiroModel {
+    crate::records::kiro_probe::KiroModel {
+        id: "claude-opus-4.5".to_string(),
+        max_input_tokens: tokens,
+    }
+}
+
+fn scripted(
+    models: Vec<Result<Vec<crate::records::kiro_probe::KiroModel>, ProbeError>>,
+) -> Arc<ScriptedKiroProber> {
+    Arc::new(ScriptedKiroProber {
+        models: Mutex::new(models.into()),
+        model_tokens: Mutex::new(Vec::new()),
+    })
+}
+
+/// After a 401 forces a refresh and the usage read is retried, the model list is read with the
+/// refreshed token, not the rejected one.
+#[tokio::test]
+async fn kiro_models_use_the_token_that_survived_a_401_retry() {
+    let prober = scripted(vec![Ok(vec![opus(200_000)])]);
+    let manager = build_manager_with_prober(
+        config_with(vec![kiro_row()]),
+        Arc::new(KiroRotates),
+        Arc::clone(&prober) as Arc<dyn UsageProber>,
+    );
+    manager.probe_account(0).await;
+    assert_eq!(*prober.model_tokens.lock().unwrap(), vec!["kiro-access-2"]);
+    assert!(manager.kiro_model_for(0, "claude-opus-5-5").is_some());
+}
+
+/// A failed model read keeps the list the previous probe learned.
+#[tokio::test]
+async fn failed_models_read_keeps_the_previous_list() {
+    let failure = ProbeError {
+        status: Some(500),
+        message: "boom".into(),
+        retry_after_secs: None,
+    };
+    let prober = scripted(vec![Ok(vec![opus(200_000)]), Err(failure)]);
+    let manager = build_manager_with_prober(
+        config_with(vec![kiro_row()]),
+        Arc::new(KiroRotates),
+        Arc::clone(&prober) as Arc<dyn UsageProber>,
+    );
+    manager.probe_account(0).await;
+    manager.probe_account(0).await;
+    assert_eq!(prober.model_tokens.lock().unwrap().len(), 2);
+    let kept = manager.kiro_model_for(0, "claude-opus-5-5").unwrap();
+    assert_eq!(kept.max_input_tokens, 200_000);
+}
+
+/// The live prober answers a row with no profile ARN with an error, never an empty list.
+#[tokio::test]
+async fn live_models_read_without_an_arn_is_an_error() {
+    let credential = crate::records::probe::ProbeCredential {
+        provider: crate::base::provider::Provider::Kiro,
+        access_token: "kiro-access-1".to_string(),
+        account_id: None,
+        profile_arn: None,
+    };
+    assert!(LiveUsageProber::new().models(credential).await.is_err());
+}

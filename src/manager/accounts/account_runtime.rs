@@ -52,6 +52,8 @@ pub struct AccountRuntime {
     pub kiro_client_id: Option<String>,
     pub kiro_client_secret: Option<String>,
     pub kiro_client_secret_expires_at: Option<i64>,
+    /// The models this Kiro row may call, as the last probe listed them; empty until one has.
+    pub kiro_models: Vec<crate::records::kiro_probe::KiroModel>,
     pub priority: i64,
     pub disabled: bool,
     /// The config file no longer holds this account: it was deleted (`tcr
@@ -338,6 +340,7 @@ impl AccountRuntime {
             kiro_client_id: account.kiro_client_id.clone(),
             kiro_client_secret: account.kiro_client_secret.clone(),
             kiro_client_secret_expires_at: account.kiro_client_secret_expires_at,
+            kiro_models: Vec::new(),
             priority: account.priority.unwrap_or(0),
             disabled: account.disabled.unwrap_or(false),
             removed: false,

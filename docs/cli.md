@@ -103,6 +103,8 @@ start, because log lines can carry account emails; if it cannot be made owner-on
 refuses to log there rather than writing into a world-readable directory. `XDG_CACHE_HOME`
 relocates it.
 
+Crash and bridge-failure evidence goes to a separate file, `~/.cache/tcr/incidents.jsonl` (also relocated by `XDG_CACHE_HOME`), which outlives the five daily logs. Each line is one JSON record with `ts`, `kind` and the running `build_sha`: a `panic` record holds the panic's message, location, thread and backtrace, and a `kiro_bridge_400` record holds the Kiro account, Kiro's error body (capped at 4 KB) and a content-free `shape` of the request tcr sent (turn counts, text lengths, tool names). `shape` never contains prompt text, tool inputs, tool results, tokens, the profile ARN or the conversation id. Kiro's `body` and a panic's `message` are passed through as-is and could quote request content, so the file is `0600`, owner-only like the server log, which already holds the same body; it is not written if it cannot be made owner-only; past 5 MB it is renamed to `incidents.jsonl.1`, replacing the older one.
+
 ### The dashboard with Codex accounts
 
 With a Codex account in the fleet, the dashboard tells the two providers apart. A fleet with no
@@ -646,6 +648,28 @@ kiro-cli settings --delete api.codewhisperer.service
 ```
 
 [Troubleshooting](troubleshooting.md#a-kiro-account-says-it-needs-sign-in) has what goes wrong.
+
+#### Claude Code on a Kiro account
+
+Off by default. With `"kiroServesClaude": true` in the config (read at boot, so restart the proxy),
+a Kiro account may also serve Claude Code's `/v1/messages` requests: tcr converts each one to Kiro's
+chat call and converts the reply back. Only `/v1/messages` is bridged, never `count_tokens`.
+
+- A Kiro row serves a request only if it lists a model in the requested family (Opus, Sonnet,
+  Haiku) and the estimated input fits that model's max input tokens. Otherwise Anthropic serves it.
+- The client sees `message.model` as the Kiro model id that answered, such as `claude-sonnet-4.6` or
+  `claude-opus-4.5`, which may be older than the model it asked for.
+- An unmetered Kiro account takes a fair share of new sessions, not all of them.
+- Thinking blocks are dropped, and an image becomes the text `[image omitted]`.
+- `tool_choice` is not honoured, so a call that forces a tool may get text back instead.
+- A turn that asks for web search or another server tool never goes to Kiro, which would answer
+  without running it.
+- A session that moves between a Kiro account and an Anthropic one sends its whole prompt again
+  uncached, a cold prefix, as any move between accounts does.
+- A turn Kiro served has `served_model=` on its `request usage` log line, naming the Kiro model;
+  a turn Anthropic served has no such field.
+
+To turn it off, set the key to `false` or remove it, then restart.
 
 ### `--codex`: a Codex login of tcr's own
 

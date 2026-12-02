@@ -31,6 +31,7 @@ impl Manager {
         let upstream = config.upstream.clone();
         let codex_upstream = config.codex_upstream.clone();
         let kiro_upstream = config.kiro_upstream.clone();
+        let kiro_serves_claude = config.kiro_serves_claude;
         let proxy_api_key = config.proxy.api_key.clone();
         let request_key = config
             .proxy
@@ -154,6 +155,7 @@ impl Manager {
             upstream,
             codex_upstream,
             kiro_upstream,
+            kiro_serves_claude,
             proxy_api_key,
             request_key,
             unkeyed: crate::request_key::UnkeyedCounters::default(),
@@ -162,6 +164,7 @@ impl Manager {
             groups: RwLock::new(groups),
             mitm: std::sync::OnceLock::new(),
             fan: std::sync::OnceLock::new(),
+            incident_log: std::sync::OnceLock::new(),
             codex_refused: Mutex::new(CodexRefusals::default()),
             codex_unpooled: Mutex::new(MinuteRing::default()),
             groups_reload_mtime: Mutex::new(None),

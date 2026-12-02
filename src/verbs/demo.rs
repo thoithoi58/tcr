@@ -56,6 +56,7 @@ fn base(name: &str, priority: i64) -> AccountRuntime {
         kiro_region: None,
         kiro_client_id: None,
         kiro_client_secret: None,
+        kiro_models: Vec::new(),
         kiro_client_secret_expires_at: None,
         priority,
         disabled: false,

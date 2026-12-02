@@ -284,6 +284,7 @@ impl Manager {
         if !self.is_still_bound(idx, &identity) {
             return false;
         }
+        let for_models = credential.clone();
         let result = self.prober.probe(credential).await;
         let result = match result {
             Err(err) if err.status == Some(401) => {
@@ -323,6 +324,14 @@ impl Manager {
                 // resets it below.
                 self.note_5xx_probe(idx, false);
                 self.record_probe(idx, ProbeStatus::Ok, None, None);
+                if for_models.provider == crate::base::provider::Provider::Kiro {
+                    // The token that just succeeded: a 401 retry rotated it.
+                    let current = self
+                        .access_token(idx)
+                        .and_then(|t| self.probe_credential(idx, t))
+                        .unwrap_or(for_models);
+                    self.refresh_kiro_models(idx, &identity, current).await;
+                }
                 true
             }
             Err(err) => {
@@ -365,6 +374,30 @@ impl Manager {
                 self.record_probe(idx, status, Some(err.message), err.retry_after_secs);
                 false
             }
+        }
+    }
+
+    /// Re-read Kiro row `idx`'s model list beside its credit read. A failure leaves the previous
+    /// list in place and is only logged: the list is a nicety the next probe retries.
+    async fn refresh_kiro_models(
+        &self,
+        idx: usize,
+        identity: &BoundAccount,
+        credential: crate::records::probe::ProbeCredential,
+    ) {
+        match self.prober.models(credential).await {
+            Ok(models) => {
+                if self.is_still_bound(idx, identity)
+                    && let Some(row) = self
+                        .accounts
+                        .write()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get_mut(idx)
+                {
+                    row.kiro_models = models;
+                }
+            }
+            Err(err) => tracing::warn!(error = %err.message, "Kiro model list read failed"),
         }
     }
 

@@ -83,6 +83,7 @@ impl Config {
             upstream: "https://api.anthropic.com".to_string(),
             codex_upstream: default_codex_upstream(),
             kiro_upstream: None,
+            kiro_serves_claude: false,
             switch_threshold: 0.90,
             fable_weekly_threshold: None,
             pacing: PacingConfig::default(),

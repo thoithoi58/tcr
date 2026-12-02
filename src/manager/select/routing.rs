@@ -149,14 +149,16 @@ impl Manager {
     /// and spends no revalidation window, so reading it never changes what the next
     /// selection does. The one write it shares with them is the group-settings reload, which
     /// only follows the config file.
-    pub fn routing_candidates(
+    pub fn routing_candidates<'a>(
         &self,
         now: OffsetDateTime,
         model: Option<&str>,
-        provider: crate::base::provider::Provider,
+        provider_ask: impl Into<crate::base::provider::ProviderAsk<'a>>,
         path: &str,
         target: Option<&str>,
     ) -> RoutingCandidates {
+        let provider_ask = provider_ask.into();
+        let provider = provider_ask.provider;
         self.reload_groups_if_changed();
         let groups = self.groups();
         let is_fable =
@@ -184,7 +186,7 @@ impl Manager {
                 now: at,
                 now_ms: odt_to_ms(at),
                 is_fable,
-                provider,
+                provider_ask,
                 group: None,
                 groups: &groups,
                 locked,
@@ -237,7 +239,7 @@ impl Manager {
         changes.extend(ms_to_odt(revalidation_at_ms));
         let mut gated = BTreeMap::new();
         for (idx, account) in accounts.iter().enumerate() {
-            if account.provider != provider
+            if !Self::serves(account, &provider_ask)
                 || unsupported.contains(&idx)
                 || (!revalidation && control_excluded == Some(idx))
             {

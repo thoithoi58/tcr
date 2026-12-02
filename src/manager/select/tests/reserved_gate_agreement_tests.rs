@@ -48,7 +48,7 @@ fn agree_on_unrequested_traffic_across_group_and_reserved_combinations() {
                 now,
                 now_ms,
                 false,
-                crate::base::provider::Provider::Anthropic,
+                &crate::base::provider::Provider::Anthropic.into(),
                 None,
                 None,
                 &reserved,
@@ -80,6 +80,7 @@ fn agree_on_unrequested_traffic_across_group_and_reserved_combinations() {
 
             let hard_ok = Manager::account_hard_ok(
                 &account,
+                &crate::base::provider::Provider::Anthropic.into(),
                 now_ms,
                 None,
                 &reserved,
@@ -119,7 +120,7 @@ fn an_explicit_matching_ask_is_never_reserved_blocked() {
                 now,
                 now_ms,
                 false,
-                crate::base::provider::Provider::Anthropic,
+                &crate::base::provider::Provider::Anthropic.into(),
                 Some(ask),
                 Some(ask),
                 &reserved,

@@ -30,6 +30,7 @@ async fn sse_usage_sums_cache_tokens_across_split_chunks() {
         futures::stream::iter(chunks),
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(
@@ -70,6 +71,7 @@ async fn sse_usage_takes_final_output_not_sum() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(
@@ -107,6 +109,7 @@ async fn sse_stream_with_non_message_events_records_no_stream_error() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(parsed, ParsedUsage::default());
@@ -141,6 +144,7 @@ async fn sse_stream_severed_before_any_event_records_truncation() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(parsed, ParsedUsage::default());
@@ -186,6 +190,7 @@ async fn sse_stream_with_malformed_utf8_after_message_start_records_truncation()
         futures::stream::iter(chunks),
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(
@@ -231,6 +236,7 @@ async fn sse_tool_use_is_reassembled_from_its_input_json_deltas() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(stream_error, None);
@@ -270,6 +276,7 @@ async fn an_unfinished_tool_use_block_is_not_reported_as_running() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(
@@ -307,6 +314,7 @@ async fn only_tool_use_blocks_are_collected_and_each_index_keeps_its_own() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     let heads: Vec<(&str, Option<&str>)> = tool_uses
@@ -354,6 +362,7 @@ async fn a_server_tool_use_block_is_collected_by_id_and_is_not_a_client_tool() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(
@@ -398,6 +407,7 @@ async fn a_thinking_signature_is_assembled_from_its_deltas() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(
@@ -440,6 +450,7 @@ async fn a_truncated_stream_reports_the_whole_tokens_and_not_a_half_signature() 
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(stream_error.as_deref(), Some(TRUNCATED_STREAM_ERROR_KIND));
@@ -525,6 +536,7 @@ async fn a_codex_sse_stream_is_tee_d_into_the_ledger_shape() {
         stream,
         Provider::Codex,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert_eq!(parsed.usage.input_total, 1200);
@@ -544,6 +556,7 @@ async fn parse_codex_stream(text: impl Into<Bytes>) -> SseParse {
         stream,
         Provider::Codex,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await
 }
@@ -747,6 +760,7 @@ async fn anthropic_tool_parsing_is_unchanged() {
         stream,
         Provider::Anthropic,
         crate::base::provider::CODEX_RESPONSES_PATH,
+        false,
     )
     .await;
     assert!(
@@ -1050,13 +1064,13 @@ async fn codex_auxiliary_sse_does_not_require_a_responses_terminator() {
     ] {
         for body in ["", "event: done\ndata: {\"type\":\"done\"}\n\n"] {
             let stream = futures::stream::iter(vec![Ok::<_, Infallible>(body)]);
-            let parsed = parse_sse_usage(stream, Provider::Codex, path).await;
+            let parsed = parse_sse_usage(stream, Provider::Codex, path, false).await;
             assert_eq!(parsed.stream_error, None, "{path}: {body:?}");
         }
         let body =
             "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"server_error\"}}\n\n";
         let stream = futures::stream::iter(vec![Ok::<_, Infallible>(body)]);
-        let parsed = parse_sse_usage(stream, Provider::Codex, path).await;
+        let parsed = parse_sse_usage(stream, Provider::Codex, path, false).await;
         assert_eq!(
             parsed.stream_error.as_deref(),
             Some("server_error"),
@@ -1558,4 +1572,33 @@ fn the_request_body_is_not_reparsed_when_the_response_reported_its_split() {
     });
     assert_eq!(record.cache_1h, 400);
     assert_eq!(record.cache_5m, 500);
+}
+
+/// An Anthropic-served stream keeps `message_start`'s input even when a `message_delta` names
+/// another; only a bridged stream takes the delta's (Kiro's end-of-reply context usage).
+#[tokio::test]
+async fn delta_input_tokens_count_only_when_bridged() {
+    let full = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":3000,\"output_tokens\":5}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n",
+    );
+    for (bridged, want) in [(false, 0), (true, 3000)] {
+        let chunks = vec![Ok::<Bytes, Infallible>(Bytes::from_static(full.as_bytes()))];
+        let SseParse { usage, .. } = parse_sse_usage(
+            futures::stream::iter(chunks),
+            Provider::Anthropic,
+            "/v1/messages",
+            bridged,
+        )
+        .await;
+        assert_eq!(
+            (usage.input_total, usage.output),
+            (want, 5),
+            "bridged={bridged}"
+        );
+    }
 }
