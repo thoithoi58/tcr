@@ -17,8 +17,13 @@ impl Manager {
             return true;
         }
         match ask.claude_on_kiro {
+            // No profile ARN, no chat call: the row would be picked and benched every time.
             Some(claude) if account.provider == crate::base::provider::Provider::Kiro => {
-                crate::records::kiro_probe::kiro_model_for(claude.model, &account.kiro_models)
+                account.kiro_profile_arn.is_some()
+                    && crate::records::kiro_probe::kiro_model_for(
+                        claude.model,
+                        &account.kiro_models,
+                    )
                     .is_some_and(|model| claude.est_input_tokens <= model.max_input_tokens)
             }
             _ => false,

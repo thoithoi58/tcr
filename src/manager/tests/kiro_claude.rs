@@ -214,3 +214,21 @@ fn kiro_cli_pool_keeps_unmetered_first() {
         assert_eq!(got, Some(1));
     }
 }
+
+/// A Kiro row with no profile ARN cannot be sent a chat call, so it is never a Claude candidate:
+/// otherwise every new bridged request picks it and benches it, with nothing in the log.
+#[test]
+fn kiro_row_without_arn_never_serves_claude() {
+    let manager = fleet(
+        vec![
+            account("claude", 0),
+            Account {
+                kiro_profile_arn: None,
+                ..kiro_row("kiro")
+            },
+        ],
+        true,
+    );
+    manager.set_disabled(0, true);
+    assert_eq!(pick(&manager, OPUS, 1_000, None), None);
+}
