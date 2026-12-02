@@ -89,7 +89,8 @@ fn absorb(turn: &mut Turn, content: &Value) {
             Some("tool_use") if turn.assistant => turn.tool_uses.push(json!({
                 "toolUseId": b["id"],
                 "name": b["name"],
-                "input": b["input"],
+                // Kiro 400s a missing or null input ("Improperly formed request.").
+                "input": if b["input"].is_object() { b["input"].clone() } else { json!({}) },
             })),
             Some("tool_result") if !turn.assistant => turn.tool_results.push(json!({
                 "toolUseId": b["tool_use_id"],
@@ -155,7 +156,8 @@ fn tool_specs(tools: &Value) -> Vec<Value> {
             json!({ "toolSpecification": {
                 "name": t["name"],
                 "description": t["description"].as_str().unwrap_or(""),
-                "inputSchema": { "json": t["input_schema"] },
+                // Kiro 400s a missing schema ("...inputSchema is empty.").
+                "inputSchema": { "json": if t["input_schema"].is_object() { t["input_schema"].clone() } else { json!({"type": "object"}) } },
             }})
         })
         .collect()

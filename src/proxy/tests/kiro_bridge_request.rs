@@ -180,3 +180,37 @@ fn leading_assistant_gets_a_user_turn_and_images_are_marked() {
 fn input_token_estimate_errs_high() {
     assert_eq!(estimate_input_tokens(300), 100);
 }
+
+/// Kiro answers 400 "Improperly formed request." to a `toolUses` entry whose input is missing or
+/// null, so every non-object input goes out as `{}`.
+#[test]
+fn tool_use_without_object_input_sends_empty_object() {
+    let v = convert(json!({"messages": [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_1", "name": "a"},
+            {"type": "tool_use", "id": "toolu_2", "name": "b", "input": null},
+            {"type": "tool_use", "id": "toolu_3", "name": "c", "input": "x"},
+        ]},
+        {"role": "user", "content": "next"},
+    ]}));
+    let uses = &v["conversationState"]["history"][1]["assistantResponseMessage"]["toolUses"];
+    for i in 0..3 {
+        assert_eq!(uses[i]["input"], json!({}), "{uses}");
+    }
+}
+
+/// Kiro answers 400 "...toolSpec.inputSchema is empty." to a tool with no schema.
+#[test]
+fn tool_without_input_schema_sends_object_schema() {
+    let v = convert(json!({
+        "messages": [{"role": "user", "content": "hi"}],
+        "tools": [{"name": "bare", "description": "No schema."}],
+    }));
+    let tools = &v["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]
+        ["tools"];
+    assert_eq!(
+        tools[0]["toolSpecification"]["inputSchema"]["json"],
+        json!({"type": "object"})
+    );
+}
