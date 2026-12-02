@@ -169,6 +169,31 @@ pub struct BankedResets {
     pub grants: Vec<BankedReset>,
 }
 
+/// A Claude seat's monthly credit cap, for a plan metered by credits alone (an Enterprise
+/// usage-based seat: no 5-hour or weekly window). In currency units, not minor units. The
+/// endpoint gives no reset date, so none is carried.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthlyCredits {
+    pub used: f64,
+    pub limit: f64,
+    pub currency: String,
+    /// Anthropic's own verdict that the cap is spent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit_reached: bool,
+}
+
+impl MonthlyCredits {
+    /// `used / limit`, `0.0` for a zero cap.
+    pub fn fraction(&self) -> f64 {
+        if self.limit > 0.0 {
+            self.used / self.limit
+        } else {
+            0.0
+        }
+    }
+}
+
 /// One grant of banked resets, without its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -931,6 +956,9 @@ pub struct AccountStatusRow {
     /// A Claude row's banked limit resets ([`BankedResets`]). Absent: never read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub banked_resets: Option<BankedResets>,
+    /// A Claude row's monthly credit cap ([`MonthlyCredits`]). Absent: not a credit-only seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_credits: Option<MonthlyCredits>,
     /// The last reset tcr spent by itself on this row, within the last day ([`AutoReset`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_reset: Option<AutoReset>,

@@ -201,6 +201,7 @@ fn base(name: &str) -> AccountStatusRow {
         credits: None,
         reset_credits: None,
         banked_resets: None,
+        monthly_credits: None,
         auto_reset: None,
         login_error: None,
         codex_home: None,

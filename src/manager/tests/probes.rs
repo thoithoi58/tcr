@@ -41,6 +41,7 @@ impl UsageProber for FirstOkThen429Prober {
                     codex: None,
                     claude_resets: None,
                     kiro: None,
+                    monthly_credits: None,
                 })
             } else {
                 Err(ProbeError {
@@ -1009,6 +1010,7 @@ async fn a_success_between_5xx_runs_resets_the_sustained_count() {
                         codex: None,
                         claude_resets: None,
                         kiro: None,
+                        monthly_credits: None,
                     })
                 }
             })

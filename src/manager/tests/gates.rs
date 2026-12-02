@@ -25,6 +25,7 @@ fn retry_after_hint_uses_seven_day_oi_window() {
             codex: None,
             claude_resets: None,
             kiro: None,
+            monthly_credits: None,
         },
     );
     // A FABLE request (`is_fable = true`) is the only one gated by the 7d_oi

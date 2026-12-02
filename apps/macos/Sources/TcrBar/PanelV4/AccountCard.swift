@@ -179,9 +179,11 @@ struct AccountCard<Actions: View>: View {
                 }
                 // A Codex plan that reports no usage window draws no row, and this
                 // one line in its place says so, with its credits; a Kiro login with
-                // no credit meter draws its own line. `nil` on every other card,
-                // Claude cards included, which draw nothing here.
-                if let line = CodexCardFacts.noWindowsLine(account) ?? KiroCardFacts.noMeter(account) {
+                // no credit meter draws its own line, and a credit-only Claude seat its
+                // monthly cap. `nil` on every other card.
+                if let line = CodexCardFacts.noWindowsLine(account) ?? KiroCardFacts.noMeter(account)
+                    ?? account.monthlyCreditsLine
+                {
                     Text(line.text)
                         .font(V4.font(V4.muteSize))
                         .foregroundStyle(Tok.mute)

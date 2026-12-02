@@ -660,6 +660,7 @@ impl UsageProber for WindowProber {
                     codex: None,
                     claude_resets: None,
                     kiro: None,
+                    monthly_credits: None,
                 })
             } else {
                 Ok(Usage {
@@ -673,6 +674,7 @@ impl UsageProber for WindowProber {
                     codex: None,
                     claude_resets: None,
                     kiro: None,
+                    monthly_credits: None,
                 })
             }
         })
@@ -755,6 +757,7 @@ impl UsageProber for BelowThresholdWindowProber {
                     codex: None,
                     claude_resets: None,
                     kiro: None,
+                    monthly_credits: None,
                 })
             } else {
                 Ok(Usage {
@@ -765,6 +768,7 @@ impl UsageProber for BelowThresholdWindowProber {
                     codex: None,
                     claude_resets: None,
                     kiro: None,
+                    monthly_credits: None,
                 })
             }
         })
@@ -979,6 +983,7 @@ impl UsageProber for ExhaustedProber {
                 codex: None,
                 claude_resets: None,
                 kiro: None,
+                monthly_credits: None,
             })
         })
     }

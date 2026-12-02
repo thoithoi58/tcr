@@ -133,6 +133,7 @@ impl UsageProber for ScriptedProber {
                     codex: None,
                     claude_resets: None,
                     kiro: None,
+                    monthly_credits: None,
                 })
             } else {
                 Err(ProbeError {

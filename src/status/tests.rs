@@ -826,6 +826,7 @@ fn account_status_carries_every_codex_field_through_the_snapshot() {
         codex_home: Some("/Users/example/.codex".into()),
         token_sync_pending: true,
         banked_resets: None,
+        monthly_credits: None,
         auto_reset: None,
         reset_credits: Some(tcr_status_wire::ResetCredits {
             available_count: 3,

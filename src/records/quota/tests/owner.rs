@@ -139,3 +139,35 @@ fn wire_facts_report_only_the_rows_own_provider() {
     assert_eq!(codex.seven_day_window_minutes, Some(10_080));
     assert!(codex.spend_control_reached);
 }
+
+/// A credit-only seat's monthly cap gates at threshold or once Anthropic says it is spent, and
+/// the next read that says otherwise frees it; a Codex or Kiro reading never touches it.
+#[test]
+fn a_monthly_credit_cap_gates_until_a_read_frees_it() {
+    let now = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
+    let read = |used: f64, reached: bool| crate::records::probe::Usage {
+        monthly_credits: Some(tcr_status_wire::MonthlyCredits {
+            used,
+            limit: 100.0,
+            currency: "USD".to_string(),
+            limit_reached: reached,
+        }),
+        ..Default::default()
+    };
+    let mut quota = Quota::default();
+    quota.apply_usage_at(&read(10.0, false), now);
+    assert!(!quota.is_near(0.95, now));
+    quota.apply_usage_at(&read(96.0, false), now);
+    assert!(quota.is_near(0.95, now));
+    quota.apply_usage_at(&read(10.0, true), now);
+    assert!(quota.is_near(0.95, now), "Anthropic's verdict wins");
+
+    let kiro = crate::records::probe::Usage {
+        kiro: Some(crate::records::kiro_probe::KiroProbeFacts { metered: true }),
+        ..Default::default()
+    };
+    quota.apply_usage_at(&kiro, now);
+    assert!(quota.monthly_credits.is_some());
+    quota.apply_usage_at(&read(10.0, false), now);
+    assert!(!quota.is_near(0.95, now));
+}

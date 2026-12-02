@@ -463,6 +463,56 @@ public struct AutoReset: Equatable, Sendable, Decodable {
     }
 }
 
+/// A credit-only Claude seat's monthly cap, as `monthlyCredits` carries it, in currency units.
+/// It has no reset date, so it is never drawn as a window.
+public struct MonthlyCredits: Equatable, Sendable, Decodable {
+    public let used: Double
+    public let limit: Double
+    public let currency: String
+    /// Anthropic's own verdict that the cap is spent.
+    public let limitReached: Bool
+
+    public init(used: Double, limit: Double, currency: String = "USD", limitReached: Bool = false) {
+        self.used = used
+        self.limit = limit
+        self.currency = currency
+        self.limitReached = limitReached
+    }
+
+    private enum CodingKeys: String, CodingKey { case used, limit, currency, limitReached }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        used = try c.decode(Double.self, forKey: .used)
+        limit = try c.decode(Double.self, forKey: .limit)
+        currency = try c.decode(String.self, forKey: .currency)
+        limitReached = try c.decodeIfPresent(Bool.self, forKey: .limitReached) ?? false
+    }
+
+    /// `$25.50 / $100 this month`: whole amounts drop their cents; a non-USD cap names its
+    /// currency instead of a `$`.
+    public var lineText: String {
+        func money(_ v: Double) -> String {
+            let n = v == v.rounded() ? String(Int(v)) : String(format: "%.2f", v)
+            return currency == "USD" ? "$\(n)" : "\(n) \(currency)"
+        }
+        return "\(money(used)) / \(money(limit)) this month"
+    }
+}
+
+extension Account {
+    /// The one mute line a credit-only Claude seat's card draws in place of its rows, with its
+    /// help; `nil` on every other card.
+    public var monthlyCreditsLine: (text: String, help: String)? {
+        guard provider == .anthropic, let credits = monthlyCredits else { return nil }
+        return (
+            "Credits " + credits.lineText,
+            "This seat has no 5-hour or weekly window: Anthropic meters it by a monthly credit "
+                + "cap. tcr stops routing to it near the cap, and when Anthropic says it is spent."
+        )
+    }
+}
+
 /// A Claude account's banked limit resets, as `bankedResets` carries them: no grant ids.
 /// `eligible == false` is Anthropic not saying what the account holds (e.g. reason
 /// `surface`): unknown, never zero. A grant of a kind this build cannot name is dropped, so
@@ -2157,6 +2207,8 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     public let resetCredits: ResetCredits?
     /// A Claude account's banked limit resets; `nil` when never read.
     public let bankedResets: BankedResets?
+    /// A credit-only Claude seat's monthly cap; `nil` on every other account.
+    public let monthlyCredits: MonthlyCredits?
     /// The last reset tcr spent by itself on this account, within a day; `nil` otherwise.
     public let autoReset: AutoReset?
     /// The refresh error that signed this account out, verbatim. An absent
@@ -2232,6 +2284,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         credits: CodexCredits? = nil,
         resetCredits: ResetCredits? = nil,
         bankedResets: BankedResets? = nil,
+        monthlyCredits: MonthlyCredits? = nil,
         autoReset: AutoReset? = nil,
         loginError: String? = nil,
         codexHome: String? = nil,
@@ -2290,6 +2343,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         self.credits = credits
         self.resetCredits = resetCredits
         self.bankedResets = bankedResets
+        self.monthlyCredits = monthlyCredits
         self.autoReset = autoReset
         self.loginError = loginError
         self.codexHome = codexHome
@@ -2308,7 +2362,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         case plan, organizationType, rateLimitTier, seatTier, orgUuid, orgName, gate, freeAtMs
         case provider, quotaWindows, fiveHourWindowMinutes, sevenDayWindowMinutes
         case limitReachedType, spendControlReached, credits, loginError, codexHome, tokenSyncPending
-        case resetCredits, bankedResets, autoReset
+        case resetCredits, bankedResets, monthlyCredits, autoReset
         case codexRoute, codexTraffic
     }
 
@@ -2380,6 +2434,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         credits = try c.decodeIfPresent(CodexCredits.self, forKey: .credits)
         resetCredits = try c.decodeIfPresent(ResetCredits.self, forKey: .resetCredits)
         bankedResets = try c.decodeIfPresent(BankedResets.self, forKey: .bankedResets)
+        monthlyCredits = try? c.decodeIfPresent(MonthlyCredits.self, forKey: .monthlyCredits)
         autoReset = try? c.decodeIfPresent(AutoReset.self, forKey: .autoReset)
         loginError = try c.decodeIfPresent(String.self, forKey: .loginError)
         codexHome = try c.decodeIfPresent(String.self, forKey: .codexHome)
@@ -2485,7 +2540,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         guard probeStatus.hasBeenProbed else { return false }
         if quota != nil { return true }
         switch provider {
-        case .anthropic: return false
+        case .anthropic: return monthlyCredits != nil
         case .codex: return quotaWindows == []
         case .kiro: return quotaWindows == []
         }
@@ -3096,7 +3151,8 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         ]
         let reported = reportedWindows
         switch provider {
-        case .anthropic: break
+        case .anthropic:
+            if let credits = monthlyCredits { parts.append(credits.lineText) }
         case .codex:
             if reported == [.sevenDay] {
                 let label = windowLabel(for: .sevenDay)

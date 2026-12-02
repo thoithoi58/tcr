@@ -136,6 +136,9 @@ pub struct Usage {
     /// What a Kiro probe said beyond its bucket ([`crate::records::kiro_probe::KiroProbeFacts`]);
     /// `None` on every other provider's reading.
     pub kiro: Option<crate::records::kiro_probe::KiroProbeFacts>,
+    /// The monthly credit cap of a seat with no rate window ([`parse_monthly_credits`]);
+    /// `None` on every other reading.
+    pub monthly_credits: Option<tcr_status_wire::MonthlyCredits>,
 }
 
 /// Why a probe failed. `status` carries the HTTP code when there was one — the
@@ -267,10 +270,43 @@ fn parse_extra_usage_usd(data: &Value) -> Option<f64> {
         .and_then(parse_pct)
 }
 
+/// The monthly credit cap of a seat that has no rate window at all, from an enabled
+/// `extra_usage`. Measured 2026-12-02 on an Enterprise usage-based seat: `five_hour` and
+/// `seven_day` both `null`, and `extra_usage` `{is_enabled, monthly_limit, used_credits,
+/// currency, decimal_places, spend_limit_reached}`, the amounts in minor units. A seat that has
+/// windows is governed by them, and its `extra_usage` is overage on top, so it is not read here.
+fn parse_monthly_credits(data: &Value) -> Option<tcr_status_wire::MonthlyCredits> {
+    let windowless = ["five_hour", "seven_day"]
+        .iter()
+        .all(|k| data.get(*k).is_some_and(Value::is_null));
+    let extra = data.get("extra_usage").filter(|_| windowless)?;
+    if extra.get("is_enabled").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let scale = 10f64.powi(
+        extra
+            .get("decimal_places")
+            .and_then(Value::as_i64)
+            .unwrap_or(2) as i32,
+    );
+    let minor = |key: &str| extra.get(key).and_then(Value::as_f64).map(|v| v / scale);
+    Some(tcr_status_wire::MonthlyCredits {
+        used: minor("used_credits")?,
+        limit: minor("monthly_limit")?,
+        currency: extra
+            .get("currency")
+            .and_then(Value::as_str)
+            .unwrap_or("USD")
+            .to_string(),
+        limit_reached: extra.get("spend_limit_reached").and_then(Value::as_bool) == Some(true),
+    })
+}
+
 /// Turn a parsed usage-endpoint payload into normalized buckets.
 pub fn usage_from_payload(data: &Value) -> Usage {
     let fable = find_scoped_weekly_limit(data, "fable");
     Usage {
+        monthly_credits: parse_monthly_credits(data),
         five_hour: WindowReading::parse(data.get("five_hour")),
         seven_day: normalize_usage_bucket(data.get("seven_day")),
         seven_day_oi: normalize_usage_bucket(fable.as_ref()),
@@ -810,6 +846,45 @@ mod tests {
             serde_json::json!({ "used_percentage": 5, "resets_at": "2030-01-01T00:00:00Z" });
         let out = normalize_usage_bucket(Some(&bucket)).unwrap();
         assert!(out.reset_at_ms.is_some());
+    }
+
+    /// A seat with no rate window reads its `extra_usage` as a monthly cap in currency units;
+    /// a seat with windows, or a disabled meter, reads none.
+    #[test]
+    fn windowless_seat_reads_extra_usage_as_its_monthly_cap() {
+        let data = serde_json::json!({
+            "five_hour": null, "seven_day": null,
+            "extra_usage": {
+                "is_enabled": true, "monthly_limit": 10000, "used_credits": 2550.0,
+                "currency": "USD", "decimal_places": 2, "spend_limit_reached": false
+            }
+        });
+        let usage = usage_from_payload(&data);
+        let credits = usage.monthly_credits.expect("monthly cap read");
+        assert_eq!((credits.used, credits.limit), (25.5, 100.0));
+        assert_eq!(credits.currency, "USD");
+        assert!(!credits.limit_reached);
+        assert!(
+            usage.seven_day.is_none(),
+            "a monthly cap is not a weekly window"
+        );
+
+        let mut windowed = data.clone();
+        windowed["five_hour"] = serde_json::json!({ "utilization": 5 });
+        assert!(usage_from_payload(&windowed).monthly_credits.is_none());
+
+        let mut off = data.clone();
+        off["extra_usage"]["is_enabled"] = Value::Bool(false);
+        assert!(usage_from_payload(&off).monthly_credits.is_none());
+
+        let mut spent = data;
+        spent["extra_usage"]["spend_limit_reached"] = Value::Bool(true);
+        assert!(
+            usage_from_payload(&spent)
+                .monthly_credits
+                .unwrap()
+                .limit_reached
+        );
     }
 
     /// 1a: a payload carrying real billed overage under the object shape

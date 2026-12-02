@@ -23,6 +23,7 @@ impl UsageProber for ColdOkProber {
                 codex: None,
                 claude_resets: None,
                 kiro: None,
+                monthly_credits: None,
             })
         })
     }
@@ -481,6 +482,7 @@ async fn repeated_probe_cycles_do_not_reopen_a_warm_exclusion() {
         codex: None,
         claude_resets: None,
         kiro: None,
+        monthly_credits: None,
     };
     for cycle in 0..5 {
         manager.apply_usage(0, &headerless_probe);
