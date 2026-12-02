@@ -4,6 +4,27 @@ use super::*;
 use crate::base::config::effective_fable_threshold;
 
 impl Manager {
+    /// Whether `account` can answer a request asking `ask` at all: an account of the request's
+    /// own provider always can. A Kiro row can also answer a Claude request it may bridge
+    /// (`ask.claude_on_kiro`), when its model list has the requested family and that model
+    /// accepts the request's estimated input. Any other account's credential means nothing to
+    /// the request's upstream.
+    pub(in crate::manager) fn serves(
+        account: &AccountRuntime,
+        ask: &crate::base::provider::ProviderAsk<'_>,
+    ) -> bool {
+        if account.provider == ask.provider {
+            return true;
+        }
+        match ask.claude_on_kiro {
+            Some(claude) if account.provider == crate::base::provider::Provider::Kiro => {
+                crate::records::kiro_probe::kiro_model_for(claude.model, &account.kiro_models)
+                    .is_some_and(|model| claude.est_input_tokens <= model.max_input_tokens)
+            }
+            _ => false,
+        }
+    }
+
     /// Milliseconds still to run on a LIVE rate-limit hold, or `None` when the
     /// account is not held right now — either no hold is armed, or its deadline has
     /// already passed (a past hold reads as expired live, no mutation needed).
@@ -172,12 +193,18 @@ impl Manager {
     /// established pin. See [`Self::reserved_blocks`].
     pub(in crate::manager) fn account_hard_ok(
         account: &AccountRuntime,
+        ask: &crate::base::provider::ProviderAsk<'_>,
         now_ms: i64,
         group: Option<&str>,
         reserved: &HashSet<String>,
         parked: &HashSet<String>,
         warm: WarmWindow,
     ) -> bool {
+        // An account that cannot answer the request is gone for it: a Kiro-pinned session
+        // whose request outgrew the model moves, since the conversation only grows.
+        if !Self::serves(account, ask) {
+            return false;
+        }
         match Self::account_terminal_gate(account) {
             // The one terminal gate that is a timer in disguise: a 5h rejection
             // whose window rolls while this session's cache is still warm keeps
@@ -298,6 +325,7 @@ impl Manager {
     )]
     pub(in crate::manager) fn hard_ok(
         account: &AccountRuntime,
+        ask: &crate::base::provider::ProviderAsk<'_>,
         global_threshold: f64,
         fable_weekly_threshold: Option<f64>,
         now: OffsetDateTime,
@@ -308,7 +336,7 @@ impl Manager {
         parked: &HashSet<String>,
         warm: WarmWindow,
     ) -> bool {
-        Self::account_hard_ok(account, now_ms, group, reserved, parked, warm)
+        Self::account_hard_ok(account, ask, now_ms, group, reserved, parked, warm)
             // A SERVE needs the account itself answering: a rejection that merely
             // clears while the cache is warm keeps the pin above but cannot answer
             // this request, so the terminal gate is asked again here, unsoftened.
@@ -401,7 +429,7 @@ impl Manager {
         now: OffsetDateTime,
         now_ms: i64,
         is_fable: bool,
-        provider: crate::base::provider::Provider,
+        ask: &crate::base::provider::ProviderAsk<'_>,
         group: &str,
         reserved: &HashSet<String>,
         parked: &HashSet<String>,
@@ -426,7 +454,7 @@ impl Manager {
             .filter(|idx| {
                 accounts
                     .get(*idx)
-                    .is_some_and(|account| account.provider == provider)
+                    .is_some_and(|account| Self::serves(account, ask))
             })
             .collect();
         if members.is_empty() {
@@ -453,7 +481,7 @@ impl Manager {
                         now,
                         now_ms,
                         is_fable,
-                        provider,
+                        ask,
                         Some(group),
                         Some(group),
                         reserved,
@@ -478,9 +506,9 @@ impl Manager {
     /// reservation is not a preference. Every other caller passes the same
     /// value for both.
     ///
-    /// `provider` is the REQUEST's provider, and it is checked before anything
-    /// else: an account of the other provider is not a weaker candidate, it is
-    /// not a candidate at all, since its credential means nothing to the
+    /// `ask` is the REQUEST's provider ask, and [`Self::serves`] is checked before
+    /// anything else: an account that cannot answer it is not a weaker candidate,
+    /// it is not a candidate at all, since its credential means nothing to the
     /// request's upstream. An exhausted Anthropic fleet answers 429 rather than
     /// spilling onto a Codex account, and the reverse.
     #[expect(
@@ -496,13 +524,13 @@ impl Manager {
         now: OffsetDateTime,
         now_ms: i64,
         is_fable: bool,
-        provider: crate::base::provider::Provider,
+        ask: &crate::base::provider::ProviderAsk<'_>,
         group: Option<&str>,
         reserved_group: Option<&str>,
         reserved: &HashSet<String>,
         parked: &HashSet<String>,
     ) -> bool {
-        if account.provider != provider {
+        if !Self::serves(account, ask) {
             return false;
         }
         if account.disabled || account.status == AccountStatus::Error {

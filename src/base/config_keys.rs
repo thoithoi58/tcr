@@ -61,6 +61,7 @@ const KNOWN_KEYS: &[KnownKey] = &[
     key("upstream", KeyKind::Modelled),
     key("codexUpstream", KeyKind::Modelled),
     key("kiroUpstream", KeyKind::Modelled),
+    key("kiroServesClaude", KeyKind::Modelled),
     key("switchThreshold", KeyKind::Modelled),
     key("fableWeeklyThreshold", KeyKind::Modelled),
     key("pacing", KeyKind::Modelled),

@@ -32,7 +32,7 @@ fn classify(
         now,
         odt_to_ms(now),
         false,
-        crate::base::provider::Provider::Anthropic,
+        &crate::base::provider::Provider::Anthropic.into(),
         group,
         &HashSet::new(),
         &HashSet::new(),

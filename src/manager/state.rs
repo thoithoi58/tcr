@@ -275,6 +275,12 @@ impl Manager {
         .flatten()
     }
 
+    /// Whether Kiro rows may serve Claude `/v1/messages` requests: the boot-time
+    /// `kiroServesClaude` snapshot.
+    pub const fn kiro_serves_claude(&self) -> bool {
+        self.kiro_serves_claude
+    }
+
     /// The pooled `account_uuid` to inject for account `idx` (a clone — the
     /// request outlives the lock). `None` when the account has no configured
     /// UUID, in which case the proxy leaves the body unchanged.

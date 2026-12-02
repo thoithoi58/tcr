@@ -92,8 +92,7 @@ impl Manager {
         accounts: &[AccountRuntime],
         ask: &PoolAsk<'_>,
     ) -> Option<usize> {
-        let mut best: Option<usize> = None;
-        let mut best_key: Option<(i64, i64, u64, i128)> = None;
+        let mut candidates = Vec::new();
         for (idx, account) in accounts.iter().enumerate() {
             if !self.pool_candidate(PoolPass::Paced, idx, account, ask) {
                 // Distinguish a pacing skip (healthy but capped/spaced) from a real
@@ -110,7 +109,7 @@ impl Manager {
                         ask.now,
                         ask.now_ms,
                         ask.is_fable,
-                        ask.provider,
+                        &ask.provider_ask,
                         ask.group,
                         ask.group,
                         &ask.groups.reserved,
@@ -125,24 +124,72 @@ impl Manager {
                 }
                 continue;
             }
-            let now = ask.now;
-            // Unknown weekly reset sorts FIRST (probe it) — treat as the minimum.
+            candidates.push(idx);
+        }
+        self.reset_terms(accounts, &candidates, ask.now)
+            .into_iter()
+            .min_by_key(|&(idx, tier, reset)| {
+                let account = &accounts[idx];
+                // `idx` last: the first of equal keys wins.
+                (
+                    account.priority,
+                    tier,
+                    account.last_selected_seq,
+                    reset,
+                    idx,
+                )
+            })
+            .map(|(idx, _, _)| idx)
+    }
+
+    /// Each candidate's `(reset-urgency bucket, weekly reset)` sort terms, in slot order. An
+    /// unknown weekly reset sorts FIRST (probe it), as the minimum of each.
+    ///
+    /// Except an unmetered Kiro row's: it has no weekly window ever, so scored as unknown it would
+    /// win every pick. It takes the best metered candidate's terms instead, ties with it, and the
+    /// `last_selected_seq` LRU gives it its share. A metered Kiro row's credit window rides the
+    /// weekly slot and ranks as its own.
+    pub(super) fn reset_terms(
+        &self,
+        accounts: &[AccountRuntime],
+        candidates: &[usize],
+        now: OffsetDateTime,
+    ) -> Vec<(usize, i64, i128)> {
+        let own = |account: &AccountRuntime| {
             let reset = account
                 .quota
                 .governing_weekly_reset(now)
                 .map_or(i128::MIN, |r| i128::from(r.unix_timestamp()));
-            let key = (
-                account.priority,
-                self.reset_urgency_tier(account, now),
-                account.last_selected_seq,
-                reset,
-            );
-            if best_key.is_none_or(|b| key < b) {
-                best = Some(idx);
-                best_key = Some(key);
-            }
-        }
-        best
+            (self.reset_urgency_tier(account, now), reset)
+        };
+        let unmetered = |account: &AccountRuntime| {
+            account.provider == crate::base::provider::Provider::Kiro
+                && account.quota.kiro_metered != Some(true)
+        };
+        let metered = || {
+            candidates
+                .iter()
+                .map(|&idx| &accounts[idx])
+                .filter(|account| !unmetered(account))
+                .map(own)
+        };
+        // Any constant when there is no metered candidate: the ordering is then moot.
+        let floor = (
+            metered().map(|(tier, _)| tier).min().unwrap_or(0),
+            metered().map(|(_, reset)| reset).min().unwrap_or(0),
+        );
+        candidates
+            .iter()
+            .map(|&idx| {
+                let account = &accounts[idx];
+                let (tier, reset) = if unmetered(account) {
+                    floor
+                } else {
+                    own(account)
+                };
+                (idx, tier, reset)
+            })
+            .collect()
     }
 
     /// The least-loaded servable account not in `tried`, IGNORING pacing (the soft
@@ -161,30 +208,26 @@ impl Manager {
         accounts: &[AccountRuntime],
         ask: &PoolAsk<'_>,
     ) -> Option<usize> {
-        let now = ask.now;
-        let mut best: Option<usize> = None;
-        let mut best_key: Option<(u32, i64, i64, u64, i128)> = None;
-        for (idx, account) in accounts.iter().enumerate() {
-            if !self.pool_candidate(PoolPass::LeastLoaded, idx, account, ask) {
-                continue;
-            }
-            let reset = account
-                .quota
-                .governing_weekly_reset(now)
-                .map_or(i128::MIN, |r| i128::from(r.unix_timestamp()));
-            let key = (
-                account.in_flight,
-                account.priority,
-                self.reset_urgency_tier(account, now),
-                account.last_selected_seq,
-                reset,
-            );
-            if best_key.is_none_or(|b| key < b) {
-                best = Some(idx);
-                best_key = Some(key);
-            }
-        }
-        best
+        let candidates: Vec<usize> = accounts
+            .iter()
+            .enumerate()
+            .filter(|&(idx, account)| self.pool_candidate(PoolPass::LeastLoaded, idx, account, ask))
+            .map(|(idx, _)| idx)
+            .collect();
+        self.reset_terms(accounts, &candidates, ask.now)
+            .into_iter()
+            .min_by_key(|&(idx, tier, reset)| {
+                let account = &accounts[idx];
+                (
+                    account.in_flight,
+                    account.priority,
+                    tier,
+                    account.last_selected_seq,
+                    reset,
+                    idx,
+                )
+            })
+            .map(|(idx, _, _)| idx)
     }
 
     /// The Fable last-resort pick (three-tier gate): reached only when
@@ -278,7 +321,7 @@ impl Manager {
                     now,
                     now_ms,
                     ask.is_fable,
-                    ask.provider,
+                    &ask.provider_ask,
                     group,
                     group, // this pass's own real ask — see `eligible`'s `reserved_group` doc
                     &ask.groups.reserved,
@@ -290,7 +333,7 @@ impl Manager {
                 // call it. Not hypothetical: an account of the other provider has no
                 // `7d_oi` window at all, so it reads as the FRESHEST candidate below
                 // and would win this pick outright.
-                if account.provider != ask.provider {
+                if !Self::serves(account, &ask.provider_ask) {
                     return false;
                 }
                 if account.disabled || account.status == AccountStatus::Error {
@@ -324,24 +367,22 @@ impl Manager {
                 }
                 self.pool_pick_respects_control_reserve(idx, account, now)
             }
-            // The request's provider is asked first, as `eligible` asks it: an account of
-            // the other provider is not an over-threshold candidate, it is no candidate.
+            // `hard_ok` asks `serves` first, as `eligible` does: an account that cannot
+            // answer the request is not an over-threshold candidate, it is no candidate.
             // `group: None` for the reason `select_revalidation` gives at its call.
-            PoolPass::Revalidation => {
-                account.provider == ask.provider
-                    && Self::hard_ok(
-                        account,
-                        self.global_threshold,
-                        self.fable_weekly_threshold,
-                        now,
-                        now_ms,
-                        ask.is_fable,
-                        None,
-                        &ask.groups.reserved,
-                        &ask.groups.parked,
-                        ask.warm,
-                    )
-            }
+            PoolPass::Revalidation => Self::hard_ok(
+                account,
+                &ask.provider_ask,
+                self.global_threshold,
+                self.fable_weekly_threshold,
+                now,
+                now_ms,
+                ask.is_fable,
+                None,
+                &ask.groups.reserved,
+                &ask.groups.parked,
+                ask.warm,
+            ),
         }
     }
 

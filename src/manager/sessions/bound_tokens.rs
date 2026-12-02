@@ -1203,6 +1203,7 @@ mod tests {
             assert!(
                 Manager::account_hard_ok(
                     &accounts[0],
+                    &crate::base::provider::Provider::Anthropic.into(),
                     crate::manager::odt_to_ms(now),
                     None,
                     &HashSet::new(),

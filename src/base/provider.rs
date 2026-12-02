@@ -27,6 +27,48 @@ pub enum Provider {
     Kiro,
 }
 
+/// What a request asks of the picker: its provider, and for a Claude request a Kiro row may
+/// bridge, what that row must offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderAsk<'a> {
+    pub provider: Provider,
+    /// `Some` only for an Anthropic `/v1/messages` request while `kiroServesClaude` is on.
+    pub claude_on_kiro: Option<ClaudeOnKiro<'a>>,
+}
+
+/// A Claude request a Kiro row may serve: the requested model, whose family the row must offer,
+/// and the request's estimated input size, which that model must accept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaudeOnKiro<'a> {
+    pub model: &'a str,
+    pub est_input_tokens: u64,
+}
+
+impl ProviderAsk<'_> {
+    /// The same ask with no input size: whether a row could answer this conversation at all.
+    /// A pin too small for one request re-keys rather than diverts, since the conversation only
+    /// grows.
+    #[must_use]
+    pub fn any_size(self) -> Self {
+        Self {
+            claude_on_kiro: self.claude_on_kiro.map(|claude| ClaudeOnKiro {
+                est_input_tokens: 0,
+                ..claude
+            }),
+            ..self
+        }
+    }
+}
+
+impl From<Provider> for ProviderAsk<'_> {
+    fn from(provider: Provider) -> Self {
+        Self {
+            provider,
+            claude_on_kiro: None,
+        }
+    }
+}
+
 /// The host Codex's inference and backend calls go to by default. A ChatGPT login whose workspace
 /// routing names another backend origin sends them there instead, and a residency-routed or
 /// FedRAMP workspace marks them with a header of its own (`openai/codex` f82e365,

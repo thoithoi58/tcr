@@ -389,6 +389,7 @@ fn rejected_account_reports_a_rejected_gate() {
     assert!(
         !Manager::account_hard_ok(
             &a,
+            &crate::base::provider::Provider::Anthropic.into(),
             now_ms,
             None,
             &HashSet::new(),
@@ -783,6 +784,7 @@ fn gate_and_hard_ok_agree_on_every_variant() {
 
             let hard_ok = Manager::account_hard_ok(
                 &runtime,
+                &crate::base::provider::Provider::Anthropic.into(),
                 now_ms,
                 None,
                 &reserved,

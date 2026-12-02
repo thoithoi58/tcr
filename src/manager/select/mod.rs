@@ -220,7 +220,8 @@ pub(super) struct PoolAsk<'a> {
     pub(super) now: OffsetDateTime,
     pub(super) now_ms: i64,
     pub(super) is_fable: bool,
-    pub(super) provider: crate::base::provider::Provider,
+    /// The request's provider, and the Claude request a Kiro row may bridge.
+    pub(super) provider_ask: crate::base::provider::ProviderAsk<'a>,
     /// The request's `--group`, which only [`PoolPass::Paced`] narrows on; every widening
     /// pass drops it.
     pub(super) group: Option<&'a str>,

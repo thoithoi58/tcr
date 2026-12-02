@@ -645,6 +645,8 @@ pub struct Manager {
     codex_upstream: String,
     /// [`config::Config::kiro_upstream`]: the test origin that replaces every Kiro host.
     kiro_upstream: Option<String>,
+    /// Boot-time snapshot of [`config::Config::kiro_serves_claude`].
+    kiro_serves_claude: bool,
     proxy_api_key: Option<String>,
     /// The request key ([`crate::request_key`]), a boot-time snapshot of
     /// `proxy.requestKey` like `proxy_api_key` above. `None` holds no key, and then
@@ -1033,6 +1035,8 @@ impl Manager {
         accounts.get(idx).is_some_and(|account| {
             Self::hard_ok(
                 account,
+                // Asked of the account's own provider: replay names the account, not a request.
+                &account.provider.into(),
                 self.global_threshold,
                 self.fable_weekly_threshold,
                 now,
