@@ -4192,6 +4192,14 @@ async fn handle_request(
     // fleet-wide count: in a mixed fleet the other provider's accounts are never tried for
     // this request, so counting them would read a spent Anthropic rotation as unspent.
     let provider_account_count = manager.provider_account_count(provider);
+    // A Claude request on a fleet whose only rows are Kiro's, that no Kiro row can ever bridge
+    // (`count_tokens`, another path, a server tool, a turn too large): a 400 rather than an
+    // "All 0 accounts exhausted" 429 that Claude Code would retry. Key off never sets it.
+    let kiro_cannot_bridge = provider == Provider::Anthropic
+        && provider_account_count == 0
+        && manager.kiro_serves_claude()
+        && manager.provider_account_count(Provider::Kiro) > 0
+        && !manager.kiro_can_bridge(&provider_ask);
     // Every piece of per-request rotation state, changed only through its methods.
     let mut ladder = Ladder::default();
     // THE BORROWED-REQUEST PATH, and nothing else reaches it: a lease's
@@ -4684,6 +4692,7 @@ async fn handle_request(
                     strict_group,
                     bound_to,
                     fallback_ask.as_ref(),
+                    kiro_cannot_bridge,
                 )
                 .await;
             }
@@ -4790,6 +4799,7 @@ async fn handle_request(
                         strict_group,
                         bound_to,
                         fallback_ask.as_ref(),
+                        kiro_cannot_bridge,
                     )
                     .await;
                 }
@@ -8670,6 +8680,7 @@ async fn exhausted_or_fallback(
     strict_group: Option<&str>,
     bound_to: Option<usize>,
     ask: Option<&fallback::Ask<'_>>,
+    kiro_cannot_bridge: bool,
 ) -> Response {
     // **A HARD ACCOUNT LOCK NEVER REACHES A PROVIDER.** `lock_account` is the
     // operator saying this fleet is one account for as long as it is set, so a
@@ -8695,6 +8706,20 @@ async fn exhausted_or_fallback(
             "no local account could serve this request, served through a fallback provider"
         );
         return response;
+    }
+    // A 400, as Codex's missing pool is: the client retries a 429, and waiting adds no account.
+    if kiro_cannot_bridge {
+        tracing::warn!(
+            provider = provider.as_str(),
+            "no Claude account, and no Kiro account can bridge this request"
+        );
+        return ClientError::new(
+            StatusCode::BAD_REQUEST,
+            ErrorKind::InvalidRequest,
+            "No Claude account is configured in tcr; Kiro accounts serve only /v1/messages turns \
+             that fit their model. Run `tcr login` to add a Claude account.",
+        )
+        .respond(provider);
     }
     exhausted_response(
         manager,

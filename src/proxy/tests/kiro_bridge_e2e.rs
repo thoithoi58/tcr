@@ -545,3 +545,34 @@ async fn kiro_connect_failure_never_offers_a_carry() {
     let log = sink.contents();
     assert!(lines_with(&log, "no peer was asked").is_empty(), "{log}");
 }
+
+/// A fleet with Kiro rows and no Claude row answers a request no Kiro row can bridge with a 400
+/// that says so, never "All 0 accounts exhausted" as a 429 Claude Code would retry. Key off keeps
+/// the 429.
+#[tokio::test]
+async fn kiro_only_fleet_refuses_what_it_cannot_bridge() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let tiny = bridge_fleet(&anthropic, &kiro, &[true], true, 10);
+    let roomy = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    for (manager, path) in [(tiny, "/v1/messages"), (roomy, "/v1/messages/count_tokens")] {
+        let response = post(manager, path, &claude_body(false)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert!(response.headers().get("retry-after").is_none(), "{path}");
+        let body: Value = serde_json::from_str(&body_text(response).await).unwrap();
+        assert_eq!(body["error"]["type"], "invalid_request_error", "{body}");
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("No Claude account is configured in tcr; Kiro accounts serve only"),
+            "{body}"
+        );
+    }
+    let off = bridge_fleet(&anthropic, &kiro, &[true], false, 200_000);
+    let response = post(off, "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS, "key off");
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 0);
+}

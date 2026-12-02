@@ -30,6 +30,20 @@ impl Manager {
         }
     }
 
+    /// Whether some Kiro row could bridge `ask` at all, held or not: the difference between a
+    /// Claude turn that must wait for Kiro and one no Kiro row will ever take.
+    pub fn kiro_can_bridge(&self, ask: &crate::base::provider::ProviderAsk<'_>) -> bool {
+        self.accounts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|a| {
+                !a.removed
+                    && a.provider == crate::base::provider::Provider::Kiro
+                    && Self::serves(a, ask)
+            })
+    }
+
     /// Milliseconds still to run on a LIVE rate-limit hold, or `None` when the
     /// account is not held right now — either no hold is armed, or its deadline has
     /// already passed (a past hold reads as expired live, no mutation needed).
