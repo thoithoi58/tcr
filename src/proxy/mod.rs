@@ -5052,7 +5052,7 @@ async fn handle_request(
                     // reached the host" from "the host went quiet mid-request".
                     ladder.transport_failed();
                     manager.record_upstream_error(
-                        provider,
+                        wire,
                         crate::records::observations::ErrorKind::Transport,
                     );
                     // **Blind peer egress, the one offer per request.**
@@ -5129,6 +5129,8 @@ async fn handle_request(
                         && nothing_ever_left_this_box
                         && rotation_is_spent
                         && provider.on_peer_mesh()
+                        // A bridged attempt went to Kiro, which the mesh never carries.
+                        && !bridged
                     {
                         ladder.spend_peer_egress();
                         let peers_path = crate::peer::tunnel::egress::peers_path();
@@ -5337,7 +5339,7 @@ async fn handle_request(
                 if let Some(kind) =
                     crate::records::observations::ErrorKind::of_status(status.as_u16())
                 {
-                    manager.record_upstream_error(provider, kind);
+                    manager.record_upstream_error(wire, kind);
                 }
             }
             let up_headers = resp.headers().clone();
@@ -6220,7 +6222,7 @@ async fn handle_request(
                     None
                 };
                 if status.is_success() {
-                    manager_side.record_response_model(provider, response_model.as_deref());
+                    manager_side.record_response_model(wire, response_model.as_deref());
                 }
                 if parsed.input_total > 0 || parsed.output > 0 {
                     turn.finish(&manager_side, status, &parsed, usage_model, timing.as_ref());
@@ -6404,7 +6406,7 @@ async fn handle_request(
             Ok(bytes) => bytes,
             Err(BodyReadError::Transport) => {
                 manager.record_upstream_error(
-                    provider,
+                    wire,
                     crate::records::observations::ErrorKind::Transport,
                 );
                 return ClientError::new(
@@ -6466,7 +6468,7 @@ async fn handle_request(
             manager.record_bound_tokens(&response.bound_tokens, idx, crate::now_ms());
             let parsed = response.usage;
             let response_model = response.model;
-            manager.record_response_model(provider, response_model.as_deref());
+            manager.record_response_model(wire, response_model.as_deref());
             if parsed.input_total > 0 || parsed.output > 0 {
                 // The `request usage` line carries the timing, so `handle` must not log it a
                 // second time: disarmed. No Codex tool calls are read here: codex streams its

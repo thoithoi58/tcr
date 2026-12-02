@@ -492,3 +492,56 @@ async fn bridged_usage_line_names_served_model() {
     let info: Vec<_> = log.lines().filter(|l| l.contains(" INFO ")).collect();
     assert_eq!(info.len(), 2, "one INFO line per turn: {info:#?}");
 }
+
+/// The routing document files what a bridged turn observed under the wire that carried it: the
+/// Kiro model that answered, and a Kiro error, never under Anthropic.
+#[tokio::test]
+async fn bridged_observations_are_filed_under_kiro() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script
+        .lock()
+        .unwrap()
+        .push_back((429, r#"{"message":"slow down"}"#));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(Arc::clone(&manager), "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    manager.clear_rate_limited(0);
+    for stream in [true, false] {
+        let response = post(Arc::clone(&manager), "/v1/messages", &claude_body(stream)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        body_text(response).await;
+    }
+    let now = crate::now_ms();
+    let mut polls = 0u32;
+    while manager.routing_observed(Provider::Kiro, now).1.is_empty() && polls < 200 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        polls += 1;
+    }
+    let (kiro_error, kiro_models) = manager.routing_observed(Provider::Kiro, now);
+    let (anthropic_error, anthropic_models) = manager.routing_observed(Provider::Anthropic, now);
+    assert!(kiro_error.is_some(), "the Kiro 429");
+    assert!(kiro_models.contains("claude-opus-4.5"), "{kiro_models:?}");
+    assert_eq!((anthropic_error, anthropic_models.len()), (None, 0));
+}
+
+/// A bridged attempt that cannot connect to Kiro never spends the request's one blind carry:
+/// the mesh carries only Anthropic's origin, and an Anthropic row is still untried.
+#[tokio::test]
+async fn kiro_connect_failure_never_offers_a_carry() {
+    let (sink, _guard) = debug_sink();
+    // The Kiro origin is a refused port, which only a TCP client can dial.
+    crate::test_support::stub_upstream::tcp_clients();
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet_with(&anthropic, &kiro, &[true, false], true, 200_000, |config| {
+        config.kiro_upstream = Some("http://127.0.0.1:1".to_string());
+    });
+    let response = post(manager, "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+    let log = sink.contents();
+    assert!(lines_with(&log, "no peer was asked").is_empty(), "{log}");
+}
