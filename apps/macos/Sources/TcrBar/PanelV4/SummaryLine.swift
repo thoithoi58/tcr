@@ -1,7 +1,7 @@
 import SwiftUI
 import TcrBarCore
 
-/// `.sum` — the sentence directly under the title. 15 pt, `dim`, numbers at 600,
+/// `.sum` — the sentence directly under the title. `size` pt, `dim`, numbers at 600,
 /// and the role words in their own colours.
 ///
 /// Concatenated `Text`, never an `HStack`: a stack cannot wrap, so it would
@@ -33,15 +33,17 @@ struct SummaryLine: View {
     /// A tooltip per line, by index. A line with no entry, or a `nil` one,
     /// takes no `.help` at all.
     var lineHelp: [String?] = []
+    /// The Accounts money line passes ``V4/stripHeadlineSize`` to match the pool rows under it.
+    var size: CGFloat = V4.summarySize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, runs in
                 helped(
                     text(for: runs)
-                        .lineSpacing(V4.lineSpacing(V4.summarySize))
+                        .lineSpacing(V4.lineSpacing(size))
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(minHeight: V4.lineHeight(V4.summarySize), alignment: .leading),
+                        .frame(minHeight: V4.lineHeight(size), alignment: .leading),
                     index < lineHelp.count ? lineHelp[index] : nil)
             }
         }
@@ -74,7 +76,7 @@ struct SummaryLine: View {
 
     private func fragment(_ text: String, _ tint: Color, _ weight: Font.Weight) -> Text {
         Text(text)
-            .font(V4.font(V4.summarySize, weight))
+            .font(V4.font(size, weight))
             .foregroundColor(tint)
     }
 }
@@ -100,7 +102,8 @@ extension SummaryLine {
             guard let lines = AccountsSummary.lines(fleet) else { return nil }
             return SummaryLine(
                 lines: lines.map { $0.map { Run($0) } },
-                lineHelp: lines.count == 2 ? [nil, AccountsSummary.usageHelp(fleet)] : [])
+                lineHelp: lines.count == 2 ? [nil, AccountsSummary.usageHelp(fleet)] : [],
+                size: V4.stripHeadlineSize)
         }
         var second: [Run] = []
         if fleet.hasUsage {
@@ -118,7 +121,7 @@ extension SummaryLine {
                 second.append(Run(text: "\(unpriced) unpriced today", tint: Tok.mute))
             }
         }
-        return second.isEmpty ? nil : SummaryLine(lines: [second])
+        return second.isEmpty ? nil : SummaryLine(lines: [second], size: V4.stripHeadlineSize)
     }
 }
 

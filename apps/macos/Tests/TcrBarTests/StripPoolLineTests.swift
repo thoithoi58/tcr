@@ -50,21 +50,21 @@ final class StripPoolLineTests: XCTestCase {
 
     // MARK: - The counts
 
-    /// Each row's figures are its pool's half of the menu-bar count, in the same order.
+    /// The pool rows' figures add up to the menu-bar count.
     func testThePoolRowsCountWhatTheMenuBarCounts() throws {
         let scene = try decodeFleet(sceneTwentyFourRows())
         let pools = try XCTUnwrap(strip(scene).pools)
         XCTAssertEqual(pools.map(\.provider), [.anthropic, .codex])
         XCTAssertEqual(pools.map(\.lead), ["Claude · ", "Codex · "])
         XCTAssertEqual(pools.map(\.count), ["0 of 2 ready", "1 of 2 ready"])
-        XCTAssertEqual(menuBarHalves(pools), "0/2 · 1/2")
+        XCTAssertEqual(menuBarHalves(pools), "1/4")
         XCTAssertEqual(PollState.loaded(scene).countsLabel, menuBarHalves(pools))
 
         // jo counts as ready by the no-window evidence; carol is the one Codex row spent.
         let canonical = try canonicalFleet()
         let canonicalPools = try XCTUnwrap(strip(canonical).pools)
         XCTAssertEqual(canonicalPools.map(\.count), ["1 of 1 ready", "3 of 9 ready"])
-        XCTAssertEqual(menuBarHalves(canonicalPools), "1/1 · 3/9")
+        XCTAssertEqual(menuBarHalves(canonicalPools), "4/10")
         XCTAssertEqual(PollState.loaded(canonical).countsLabel, menuBarHalves(canonicalPools))
     }
 
@@ -168,19 +168,18 @@ final class StripPoolLineTests: XCTestCase {
             try token("panelWidth") - 2 * (try token("panelPaddingSide"))
             - 2 * (try token("stripPaddingSide"))
         let gap = try token("stripHeadlineGap")
-        let step = try token("stripHeadlineStep")
-        let comfortable = try densityToken("summarySize")
+        let comfortable = try densityToken("tabLabelSize")
         let compact = try XCTUnwrap(
             firstCapture(
-                of: "staticvarsummarySize:CGFloat\\{compact\\?([0-9.]+):[0-9.]+\\}",
+                of: "staticvartabLabelSize:CGFloat\\{compact\\?([0-9.]+):[0-9.]+\\}",
                 in: try squashedV4Source()
             ).flatMap(Double.init),
-            "V4.summarySize is no longer `compact ? <n> : <n>`")
+            "V4.tabLabelSize is no longer `compact ? <n> : <n>`")
         XCTAssertEqual(room, 344)
 
         var totals: [String] = []
         var overflows = false
-        for size in [CGFloat(compact) + step, comfortable + step] {
+        for size in [CGFloat(compact), comfortable] {
             for lead in ["Claude · ", "Codex · "] {
                 for countdown in ["next back in 23h 59m", "next back in 6d 23h"] {
                     let total =
@@ -237,10 +236,9 @@ final class StripPoolLineTests: XCTestCase {
             .rowsInDrawOrder(expandedGroups: [], parkedCap: 2) { _ in false }
     }
 
-    /// The pool rows' figures written the way the menu bar's count writes them.
+    /// The pool rows' figures summed the way the menu bar's count sums them.
     private func menuBarHalves(_ pools: [StripPoolLine]) -> String {
-        pools.filter { $0.enabled > 0 }.map { "\($0.ready)/\($0.enabled)" }
-            .joined(separator: " · ")
+        "\(pools.reduce(0) { $0 + $1.ready })/\(pools.reduce(0) { $0 + $1.enabled })"
     }
 
     /// `fleet`'s first OUT OF TOKENS heading's countdown.
