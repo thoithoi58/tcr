@@ -5,8 +5,10 @@
 //!
 //! Each line is `{"ts", "kind", "build_sha", ...}`. Two kinds today: `panic`, from the panic hook
 //! [`crate::stores::file_log::install_panic_flush`] installs, and `kiro_bridge_400`, from the
-//! proxy. Neither carries prompt text: a panic record holds the panic's own message and
-//! backtrace, and a bridge record holds Kiro's error body and a content-free shape of the request.
+//! proxy. A bridge record's `shape` never contains prompt text, tool inputs, tool results, tokens,
+//! the profile ARN or the conversation id. Its `body` (Kiro's error body) and a panic's `message`
+//! are passed through as-is and could quote request content, so the file is owner-only, like the
+//! server log, which already holds the same body.
 //!
 //! The file is owner-only (0600), on the same rule as the log directory: a file that cannot be
 //! made owner-only is not written. Past [`ROTATE_BYTES`] it is renamed to `incidents.jsonl.1`,
