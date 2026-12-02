@@ -89,6 +89,8 @@ const MAX_BODY_BYTES: usize = 256 * 1024 * 1024;
 /// well under 1 KiB) with room to spare, small enough that a log line never
 /// carries an upstream's full multi-KiB HTML error page.
 const ERROR_BODY_LOG_CAP: usize = 2 * 1024;
+/// Cap on Kiro's error body copied into a `kiro_bridge_400` incident record.
+const INCIDENT_BODY_CAP: usize = 4 * 1024;
 /// Most bytes of an upstream `429` body read just to log it. A 429 is always
 /// discarded after logging (every path out of its arm rotates or retries), so
 /// this only has to hold Anthropic's small JSON envelope; a larger body is not
@@ -5404,6 +5406,23 @@ async fn handle_request(
                         );
                         Bytes::new()
                     };
+                    if let Some(path) = manager.incident_log() {
+                        let shape = upstream_body
+                            .as_deref()
+                            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+                            .map(|kiro| kiro_bridge::request::request_shape(&kiro));
+                        let mut fields = serde_json::Map::new();
+                        fields.insert("account_index".into(), idx.into());
+                        fields.insert("account".into(), account_name.as_deref().into());
+                        fields.insert("status".into(), status.as_u16().into());
+                        fields.insert(
+                            "body".into(),
+                            String::from_utf8_lossy(&body[..body.len().min(INCIDENT_BODY_CAP)])
+                                .into(),
+                        );
+                        fields.insert("shape".into(), shape.into());
+                        crate::stores::incidents::record(path, "kiro_bridge_400", fields);
+                    }
                     if let Some(key) = session_key
                         && manager.affinity_pin(key) == Some(idx)
                     {

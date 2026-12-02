@@ -164,6 +164,7 @@ impl Manager {
             groups: RwLock::new(groups),
             mitm: std::sync::OnceLock::new(),
             fan: std::sync::OnceLock::new(),
+            incident_log: std::sync::OnceLock::new(),
             codex_refused: Mutex::new(CodexRefusals::default()),
             codex_unpooled: Mutex::new(MinuteRing::default()),
             groups_reload_mtime: Mutex::new(None),

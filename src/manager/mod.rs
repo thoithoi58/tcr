@@ -685,6 +685,10 @@ pub struct Manager {
     /// caller or a test that did not ask for one: such a process runs no fan
     /// control, its status carries no `fanControl`, and `/_tcr/fan` says so.
     fan: std::sync::OnceLock<Arc<crate::stores::fan::FanHandle>>,
+    /// The incident log ([`crate::stores::incidents`]), set once by the binary after the bind
+    /// ([`Self::set_incident_log`]). Unset in a library caller or a test that did not ask for
+    /// one: such a process records no incidents.
+    incident_log: std::sync::OnceLock<PathBuf>,
     /// The Codex 429s this process sent itself in the last ten minutes, and the latest one
     /// ([`Self::note_codex_refusal`], [`Self::codex_traffic`]). A leaf lock, never held with
     /// another. In memory only: a restart empties it.

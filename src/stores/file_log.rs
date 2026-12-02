@@ -258,16 +258,48 @@ static PANIC_FLUSH: OnceLock<Flusher> = OnceLock::new();
 /// by any installed later (the TUI's, which calls this one for a panic on its own thread). A
 /// second call is ignored. A panic on the writer thread itself does not wait, because nothing
 /// would ever drain the queue it is waiting on.
-pub fn install_panic_flush(flusher: Flusher) {
+///
+/// With `incidents`, each panic is also appended there as a `panic` record
+/// ([`crate::stores::incidents`]) and logged as one `error!` line, both before the wait so the
+/// line is among what the wait puts on disk. The record is written on any thread; the line is
+/// skipped on the writer thread, whose own queue it would wait on.
+pub fn install_panic_flush(flusher: Flusher, incidents: Option<std::path::PathBuf>) {
     if PANIC_FLUSH.set(flusher).is_err() {
         return;
     }
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         previous(info);
-        if std::thread::current().name() == Some(WRITER_THREAD) {
+        let thread = std::thread::current();
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "<non-string panic payload>".to_string());
+        let location = info
+            .location()
+            .map_or_default(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
+        if let Some(path) = &incidents {
+            let mut fields = serde_json::Map::new();
+            fields.insert("message".into(), message.clone().into());
+            fields.insert("location".into(), location.clone().into());
+            fields.insert("thread".into(), thread.name().unwrap_or("<unnamed>").into());
+            fields.insert(
+                "backtrace".into(),
+                std::backtrace::Backtrace::force_capture()
+                    .to_string()
+                    .into(),
+            );
+            // Stderr, not tracing: this may be the writer thread, and stderr has the panic.
+            if let Err(error) = crate::stores::incidents::append(path, "panic", fields) {
+                eprintln!("[tcr] could not record the panic in the incident log: {error}");
+            }
+        }
+        if thread.name() == Some(WRITER_THREAD) {
             return;
         }
+        tracing::error!(%message, %location, "panic");
         if let Some(flusher) = PANIC_FLUSH.get() {
             flusher.sync(PANIC_SYNC_TIMEOUT);
         }
@@ -302,6 +334,7 @@ mod tests {
 
     const CHILD_ENV: &str = "TCR_FILE_LOG_TEST_CHILD";
     const CHILD_FILE_ENV: &str = "TCR_FILE_LOG_TEST_FILE";
+    const CHILD_INCIDENTS_ENV: &str = "TCR_FILE_LOG_TEST_INCIDENTS";
     /// Lines the child logs before it leaves. All of them fit in the queue at once, so the child
     /// reaches its exit while nearly all of them are still queued behind [`SlowFile`].
     const CHILD_LINES: usize = 300;
@@ -520,9 +553,10 @@ mod tests {
     }
 
     /// Run this test binary again as a child that logs [`CHILD_LINES`] lines and then leaves by
-    /// `scenario`, and return the child's log file.
-    fn run_child(scenario: &str) -> String {
-        let (_dir, path) = scratch_file("child.log");
+    /// `scenario`, and return the child's log file and its incident log (empty when none).
+    fn run_child(scenario: &str) -> (String, String) {
+        let (dir, path) = scratch_file("child.log");
+        let incidents = dir.path().join("tcr").join("incidents.jsonl");
         let output = Command::new(std::env::current_exe().expect("the test binary"))
             .args([
                 "stores::file_log::tests::child_entry",
@@ -532,6 +566,7 @@ mod tests {
             ])
             .env(CHILD_ENV, scenario)
             .env(CHILD_FILE_ENV, &path)
+            .env(CHILD_INCIDENTS_ENV, &incidents)
             .output()
             .expect("run the child");
         crate::test_support::libtest::assert_ran_one_test(&output.stdout, &output.stderr);
@@ -543,7 +578,10 @@ mod tests {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        std::fs::read_to_string(&path).expect("read the child's log")
+        (
+            std::fs::read_to_string(&path).expect("read the child's log"),
+            std::fs::read_to_string(&incidents).unwrap_or_default(),
+        )
     }
 
     /// The child half of the exit tests: a no-op in a normal run.
@@ -556,7 +594,10 @@ mod tests {
         let (queue, file_log) = start(SlowFile(
             std::fs::File::create(path).expect("create the log"),
         ));
-        install_panic_flush(file_log.flusher());
+        install_panic_flush(
+            file_log.flusher(),
+            std::env::var_os(CHILD_INCIDENTS_ENV).map(std::path::PathBuf::from),
+        );
         let dispatch = tracing::Dispatch::new(subscriber(queue));
         tracing::dispatcher::with_default(&dispatch, || {
             for i in 0..CHILD_LINES {
@@ -574,9 +615,14 @@ mod tests {
             // destructor: only the panic hook stands between the queue and the floor.
             "panic-then-exit" => {
                 assert!(
-                    std::thread::spawn(|| panic!("child panics on purpose"))
-                        .join()
-                        .is_err(),
+                    std::thread::spawn(move || {
+                        // The hook's `error!` line reaches the log through this thread's default.
+                        tracing::dispatcher::with_default(&dispatch, || {
+                            panic!("child panics on purpose")
+                        })
+                    })
+                    .join()
+                    .is_err(),
                     "the child thread panics"
                 );
                 std::mem::forget(file_log);
@@ -590,7 +636,7 @@ mod tests {
     /// exit closes the `FileLog` first.
     #[test]
     fn closing_before_process_exit_keeps_the_last_line() {
-        let written = run_child("close-then-exit");
+        let (written, _) = run_child("close-then-exit");
         assert!(
             written.contains("child-last-line"),
             "the last line was lost; the file ends with {:?}",
@@ -602,11 +648,42 @@ mod tests {
     /// without unwinding through the `FileLog`.
     #[test]
     fn a_panic_leaves_the_last_line_on_disk() {
-        let written = run_child("panic-then-exit");
+        let (written, _) = run_child("panic-then-exit");
         assert!(
             written.contains("child-last-line"),
             "the last line before the panic was lost; the file ends with {:?}",
             written.lines().last()
+        );
+    }
+
+    /// A panic on a spawned thread leaves exactly one `panic` record in the incident log, with
+    /// its message, where it happened, the thread and a backtrace, and one `error!` line in the
+    /// log beside it.
+    #[test]
+    fn a_panic_is_recorded_in_the_incident_log() {
+        let (written, incidents) = run_child("panic-then-exit");
+        let records: Vec<serde_json::Value> = incidents
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each line is JSON"))
+            .collect();
+        assert_eq!(records.len(), 1, "one record, got {incidents:?}");
+        let record = &records[0];
+        assert_eq!(record["kind"], "panic");
+        assert_eq!(record["message"], "child panics on purpose");
+        assert!(
+            record["location"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("src/stores/file_log.rs:")),
+            "location: {}",
+            record["location"]
+        );
+        assert!(record["thread"].is_string(), "thread: {}", record["thread"]);
+        assert!(record["backtrace"].is_string());
+        assert!(
+            written
+                .lines()
+                .any(|l| l.contains("ERROR") && l.contains("child panics on purpose")),
+            "no error line for the panic in the log"
         );
     }
 }

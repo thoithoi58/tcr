@@ -130,6 +130,18 @@ impl Manager {
         }
     }
 
+    /// Where this process records incidents. Once: a second call is refused and logged.
+    pub fn set_incident_log(&self, path: PathBuf) {
+        if self.incident_log.set(path).is_err() {
+            tracing::warn!("an incident log is already set; the second one was not");
+        }
+    }
+
+    /// The incident log, when this process keeps one.
+    pub fn incident_log(&self) -> Option<&std::path::Path> {
+        self.incident_log.get().map(PathBuf::as_path)
+    }
+
     /// The fan controller, when this process runs one.
     pub fn fan(&self) -> Option<&Arc<crate::stores::fan::FanHandle>> {
         self.fan.get()

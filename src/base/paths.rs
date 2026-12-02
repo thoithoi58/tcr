@@ -144,6 +144,11 @@ impl CacheDir {
         self.root.join("peer-state.json")
     }
 
+    /// The incident log: `<root>/incidents.jsonl` ([`crate::stores::incidents`]).
+    pub fn incidents_file(&self) -> PathBuf {
+        self.root.join("incidents.jsonl")
+    }
+
     /// The log directory: `<root>/logs/`.
     pub fn log_dir(&self) -> PathBuf {
         self.root.join("logs")

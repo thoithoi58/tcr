@@ -290,6 +290,48 @@ async fn kiro_400_is_forwarded_as_anthropic_error() {
     );
 }
 
+/// A bridged 400 leaves one `kiro_bridge_400` record in the incident log: Kiro's body and the
+/// shape of what tcr sent, with none of the request's text.
+#[tokio::test]
+async fn kiro_400_is_recorded_in_the_incident_log() {
+    let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    stub.script.lock().unwrap().push_back((
+        400,
+        r#"{"message":"bad input","__type":"ValidationException"}"#,
+    ));
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("incidents.jsonl");
+    manager.set_incident_log(path.clone());
+    let response = drive_conversation_full(Arc::clone(&manager), &session_body(true)).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let text = std::fs::read_to_string(&path).expect("an incident log");
+    let records: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(records.len(), 1, "one record, got {text:?}");
+    let record = &records[0];
+    assert_eq!(record["kind"], "kiro_bridge_400");
+    assert_eq!(record["account_index"], 0);
+    assert_eq!(record["account"], "user0@example.com");
+    assert_eq!(record["status"], 400);
+    assert!(
+        record["body"]
+            .as_str()
+            .unwrap()
+            .contains("ValidationException")
+    );
+    assert_eq!(record["shape"]["model_id"], "claude-opus-4.5");
+    assert!(record["shape"]["current"]["text_len"].as_u64().unwrap() > 0);
+    assert!(
+        !text.contains(SERVING_ARN),
+        "the profile ARN leaked: {text}"
+    );
+}
+
 /// A bridged 400 is most likely a shape tcr's conversion got wrong, so the turn moves to
 /// Anthropic, and the session's next turn does not go back to the Kiro row.
 #[tokio::test]

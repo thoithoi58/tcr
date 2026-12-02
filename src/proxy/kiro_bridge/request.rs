@@ -221,3 +221,55 @@ pub(crate) fn to_kiro_request(body: &[u8], ctx: &BridgeCtx<'_>) -> Result<Bytes,
     });
     Ok(Bytes::from(out.to_string()))
 }
+
+/// A content-free summary of a converted Kiro request, for the incident log: how many turns,
+/// what each holds and how long, never what. No prompt text, tool input or result text, profile
+/// ARN or conversation id; tool names are the client's own tool definitions.
+pub(crate) fn request_shape(kiro: &Value) -> Value {
+    let len = |v: &Value| v.as_str().map_or(0, str::len);
+    let items = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let user = |m: &Value| {
+        let ctx = &m["userInputMessageContext"];
+        json!({
+            "role": "user",
+            "text_len": len(&m["content"]),
+            "tool_results": items(&ctx["toolResults"]).iter().map(|r| json!({
+                "content_len": items(&r["content"]).iter().map(|c| len(&c["text"])).sum::<usize>(),
+            })).collect::<Vec<_>>(),
+        })
+    };
+    let state = &kiro["conversationState"];
+    let history: Vec<Value> = items(&state["history"])
+        .iter()
+        .map(|turn| {
+            let a = &turn["assistantResponseMessage"];
+            if a.is_object() {
+                json!({
+                    "role": "assistant",
+                    "text_len": len(&a["content"]),
+                    "tool_uses": items(&a["toolUses"]).iter()
+                        .map(|u| json!({ "has_object_input": u["input"].is_object() }))
+                        .collect::<Vec<_>>(),
+                })
+            } else {
+                user(&turn["userInputMessage"])
+            }
+        })
+        .collect();
+    let message = &state["currentMessage"]["userInputMessage"];
+    let mut current = user(message);
+    current["tools"] = items(&message["userInputMessageContext"]["tools"])
+        .iter()
+        .map(|t| {
+            let spec = &t["toolSpecification"];
+            json!({ "name": spec["name"], "has_schema": spec["inputSchema"]["json"].is_object() })
+        })
+        .collect::<Vec<_>>()
+        .into();
+    json!({
+        "model_id": message["modelId"],
+        "history_turns": history.len(),
+        "history": history,
+        "current": current,
+    })
+}

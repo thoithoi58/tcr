@@ -3,7 +3,7 @@
 
 use super::*;
 use kiro_bridge::request::{
-    BridgeCtx, conversation_id_for, estimate_input_tokens, to_kiro_request,
+    BridgeCtx, conversation_id_for, estimate_input_tokens, request_shape, to_kiro_request,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -212,5 +212,61 @@ fn tool_without_input_schema_sends_object_schema() {
     assert_eq!(
         tools[0]["toolSpecification"]["inputSchema"]["json"],
         json!({"type": "object"})
+    );
+}
+
+/// The incident shape of a request reports its turns and tools but none of its content: every
+/// text, tool input, tool result, the ARN and the conversation id carry a marker, and no marker
+/// survives into the shape.
+#[test]
+fn request_shape_reports_shapes_and_no_content() {
+    let kiro = convert(json!({
+        "model": "claude-opus-4-5",
+        "system": "MARK-SYSTEM",
+        "tools": [
+            { "name": "Read", "description": "MARK-DESC", "input_schema": { "type": "object", "properties": { "MARK-PROP": {} } } },
+            { "name": "Bash" },
+        ],
+        "messages": [
+            { "role": "user", "content": "MARK-USER-1" },
+            { "role": "assistant", "content": [
+                { "type": "text", "text": "MARK-ASSISTANT" },
+                { "type": "tool_use", "id": "toolu_MARK-ID", "name": "Read", "input": { "path": "MARK-INPUT" } },
+            ] },
+            { "role": "user", "content": [
+                { "type": "tool_result", "tool_use_id": "toolu_MARK-ID", "content": "MARK-RESULT" },
+                { "type": "text", "text": "MARK-USER-2" },
+            ] },
+        ],
+    }));
+    let shape = request_shape(&kiro);
+    let text = shape.to_string();
+    for marker in [
+        "MARK",
+        ARN,
+        "00000000-0000-4000-8000-000000000001",
+        "TESTPROFILE",
+    ] {
+        assert!(!text.contains(marker), "{marker} leaked into {text}");
+    }
+    assert_eq!(shape["model_id"], "claude-sonnet-4.6");
+    assert_eq!(shape["history_turns"], 2);
+    let history = shape["history"].as_array().expect("history");
+    assert_eq!(history[0]["role"], "user");
+    assert_eq!(history[0]["text_len"], "MARK-SYSTEM\nMARK-USER-1".len());
+    assert_eq!(history[1]["role"], "assistant");
+    assert_eq!(
+        history[1]["tool_uses"],
+        json!([{ "has_object_input": true }])
+    );
+    let current = &shape["current"];
+    assert_eq!(current["text_len"], "MARK-USER-2".len());
+    assert_eq!(
+        current["tool_results"],
+        json!([{ "content_len": "MARK-RESULT".len() }])
+    );
+    assert_eq!(
+        current["tools"],
+        json!([{ "name": "Read", "has_schema": true }, { "name": "Bash", "has_schema": true }])
     );
 }
