@@ -331,8 +331,12 @@ impl Manager {
                         // the way the delete left it. The durable write below
                         // puts the row back in the file, so the next reload
                         // agrees.
+                        // It also takes the login's name: the file no longer holds the row,
+                        // so the name the login chose (its `--name`, or the one it minted)
+                        // is the only one the operator was told.
                         if row.removed {
                             row.removed = false;
+                            row.name.clone_from(&account.name);
                             row.disabled = account.disabled.unwrap_or(false);
                         }
                         // A Codex re-login brings a live login, so whatever killed the last one
