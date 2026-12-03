@@ -164,7 +164,7 @@ license = "PolyForm-Noncommercial-1.0.0"
 # Noncommercial license, so this crate must never reach crates.io, whose terms
 # require a license permitting redistribution and commercial use.
 publish = false
-description = "tcr (Team Capacity Router): a local proxy that runs Claude Code across multiple Claude accounts"
+description = "tcr (Team Capacity Router): a local proxy that runs Claude Code, Codex and Kiro across multiple subscription accounts"
 repository = "https://github.com/thoithoi58/tcr"
 homepage = "https://github.com/thoithoi58/tcr"
 # Integration tests are declared below rather than one crate per `tests/*.rs`: every test crate
