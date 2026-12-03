@@ -176,8 +176,9 @@ async fn served_response_headers_calibrate_under_their_own_request() {
     });
     let ledger = fable_ledger(now_ms);
     manager.attach_usage_ledger(ledger.path().to_path_buf(), 29);
-    // One family needs 20 rising ticks; 40 leave room for readings that share a
-    // millisecond, which re-anchor rather than add a sample.
+    // One family needs 20 rising ticks. Readings that share a millisecond re-anchor
+    // rather than add a sample, and on an idle machine most of 40 back-to-back stub
+    // round trips did, leaving fewer than 20; the pause keeps every reading distinct.
     for _ in 0..40 {
         post(
             Arc::clone(&manager),
@@ -185,6 +186,7 @@ async fn served_response_headers_calibrate_under_their_own_request() {
             r#"{"model":"claude-fable-5","max_tokens":2,"messages":[],"stream":false}"#,
         )
         .await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     assert_eq!(
         served.load(Ordering::SeqCst),

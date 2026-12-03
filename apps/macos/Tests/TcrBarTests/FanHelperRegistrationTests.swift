@@ -51,7 +51,8 @@ final class FanHelperRegistrationTests: XCTestCase {
         XCTAssertNil(
             FanHelperRegistration.label(fromInfo: ["CFBundleIdentifier": "io.github.thoithoi58.tcrbar.dev"]))
         XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: ""]))
-        XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: "io.github.thoithoi58.tcrbar.fanhelper.beta"]))
+        XCTAssertNil(
+            FanHelperRegistration.label(fromInfo: [key: "io.github.thoithoi58.tcrbar.fanhelper.beta"]))
         XCTAssertNil(FanHelperRegistration.label(fromInfo: [key: 1]))
         XCTAssertEqual(FanHelperRegistration.status(label: nil), .noLabel)
         XCTAssertEqual(FanHelperRegistration.Status.noLabel.word, "noLabel")
