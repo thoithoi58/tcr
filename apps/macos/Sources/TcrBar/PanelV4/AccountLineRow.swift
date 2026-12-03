@@ -121,6 +121,9 @@ struct AccountLineRow<MenuItems: View>: View {
                 // which ``AccountLineFit`` keeps at least as wide as the
                 // widest signal the panel draws.
                 .frame(maxWidth: .infinity, alignment: .trailing)
+            // A line with no meter has no bars to thin, so it wears the card's gear
+            // (operator, 2026-12-03, on a Kiro `no credit meter` line).
+            if account.lineNoWindowsText != nil { LineGear() }
         }
         .frame(minHeight: V4.lineRowHeight)
         .contentShape(Rectangle())
@@ -174,7 +177,7 @@ struct AccountLineRow<MenuItems: View>: View {
 /// consistent"). Drawing only: the whole line is already the menu it opens. A
 /// waiting line has room to spare after its signal. A LIVE line does not: its
 /// width taken from ``V4/lineRoom`` thinned the bars to a sliver in scene
-/// `27-kiro-cards`, so a live line keeps no gear.
+/// `27-kiro-cards`, so a live line keeps no gear — unless it has no meter.
 struct LineGear: View {
     var body: some View {
         Image(systemName: "gearshape")
