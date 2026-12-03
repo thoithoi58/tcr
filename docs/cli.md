@@ -651,7 +651,9 @@ kiro-cli settings --delete api.codewhisperer.service
 
 #### Claude Code on a Kiro account
 
-Off by default. With `"kiroServesClaude": true` in the config (read at boot, so restart the proxy),
+Off by default, because a bridged turn can differ from what Claude Code asked for in the ways
+listed below, and an unmetered Kiro account then takes a share of every new session, not only
+the ones Anthropic cannot serve. With `"kiroServesClaude": true` in the config (read at boot, so restart the proxy),
 a Kiro account may also serve Claude Code's `/v1/messages` requests: tcr converts each one to Kiro's
 chat call and converts the reply back. Only `/v1/messages` is bridged, never `count_tokens`.
 

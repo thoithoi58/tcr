@@ -268,6 +268,20 @@ their model.`** A 400 from a pool whose only accounts are Kiro's, for a request 
 take: `count_tokens`, any other path, a turn asking for web search, or a turn too large for the
 model. Waiting does not help; add a Claude account with `tcr login`.
 
+**`All N accounts exhausted: N disabled.` while a Kiro account is active.** A 429 that tcr writes
+itself, with no upstream call, when every Claude account is disabled or held and no Kiro account
+could take the request instead. `N` counts Claude accounts only, so three accounts with one Kiro
+row read `All 2 accounts` whether or not `kiroServesClaude` is on. A Kiro account was passed over
+for one of two reasons:
+
+- `kiroServesClaude` is off, the default. Set `"kiroServesClaude": true` and restart the proxy,
+  since the key is read at boot.
+- The request is one Kiro never bridges, even with the key on: `count_tokens` or any path other
+  than `/v1/messages`, a turn asking for web search or another server tool, a model family the Kiro
+  account does not list, or a turn too large for its model. Claude Code sends some of these on its
+  own beside your turns, so one can fail while your turns are served. Only enabling a Claude account
+  helps here ([`cli.md`](cli.md#claude-code-on-a-kiro-account)).
+
 **A test on another port reached the main proxy.** Claude Code's `~/.claude/settings.json`
 `env.ANTHROPIC_BASE_URL` takes precedence over the shell variable, so `ANTHROPIC_BASE_URL=... claude`
 can silently go to the proxy on `:3456`. To point one run elsewhere, pass it in settings:
