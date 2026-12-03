@@ -227,9 +227,10 @@ pub fn initial_offset_secs(cadence_secs: u64, draw: u64) -> u64 {
 /// Every eligible account's next-due instant, in epoch milliseconds.
 ///
 /// Keyed by account index. An index that leaves the eligible set (disabled,
-/// errored, throttled) is forgotten and re-draws a fresh offset if it comes back
+/// errored, throttled) is forgotten and is scheduled afresh if it comes back
 /// — deliberately, since an account returning to eligibility should not inherit
-/// a phase from before it left.
+/// a phase from before it left. On the probe schedule "afresh" is at once, still
+/// under the cap; keep-warm draws a new random phase.
 ///
 /// A schedule built with [`Self::capped`] also keeps each account's fire times
 /// for the trailing [`CAP_WINDOW_MS`] and never schedules a fire that would put
@@ -244,6 +245,13 @@ pub struct FleetSchedule {
     /// Per account, the fires inside the trailing window, oldest first. Only
     /// written when `cap` is set.
     fired_ms: HashMap<usize, VecDeque<i64>>,
+    /// Whether [`Self::sync`] has run. Only the first sync, at boot, scatters the fleet; an
+    /// account that becomes eligible later (re-enabled, recovered, added) is probed at once, so
+    /// a seat benched across a restart does not sit unmeasured for up to a cadence. Probe only:
+    /// a keep-warm fire spends real quota.
+    booted: bool,
+    /// Set by [`Self::capped`], the probe schedule: a late-eligible account is due at once.
+    due_at_once_after_boot: bool,
 }
 
 impl FleetSchedule {
@@ -253,6 +261,7 @@ impl FleetSchedule {
     pub fn capped(cap: usize) -> Self {
         Self {
             cap: Some(cap),
+            due_at_once_after_boot: true,
             ..Self::default()
         }
     }
@@ -298,10 +307,15 @@ impl FleetSchedule {
             if self.due_ms.contains_key(&idx) {
                 continue;
             }
-            let want = now_ms + 1000 * initial_offset_secs(cadence_secs, rng.next_u64()) as i64;
-            let at = self.cap_clamp(idx, want);
+            let offset_secs = if self.booted && self.due_at_once_after_boot {
+                0
+            } else {
+                initial_offset_secs(cadence_secs, rng.next_u64())
+            };
+            let at = self.cap_clamp(idx, now_ms + 1000 * offset_secs as i64);
             self.due_ms.insert(idx, at);
         }
+        self.booted = true;
     }
 
     /// The accounts due at `now_ms`, earliest first.
@@ -598,6 +612,35 @@ mod tests {
             schedule.sync(0, &[0, 1], 300, &mut rng);
         }
         assert_eq!(schedule.due_ms[&0], before);
+    }
+
+    /// On the probe schedule, an account that becomes eligible after boot is due at once
+    /// (a seat re-enabled after a restart otherwise draws as unmeasured for up to a cadence),
+    /// while boot itself still scatters, and keep-warm never fires early.
+    #[test]
+    fn a_late_eligible_account_is_probed_at_once_but_boot_still_scatters() {
+        let mut rng = Rng::new(17);
+        let mut probe = FleetSchedule::capped(PROBE_CAP_PER_HOUR);
+        probe.sync(0, &(0..8).collect::<Vec<_>>(), 300, &mut rng);
+        assert!(
+            (0..8).any(|idx| probe.due_ms[&idx] > 0),
+            "boot must still scatter the fleet"
+        );
+        probe.sync(5_000, &(0..9).collect::<Vec<_>>(), 300, &mut rng);
+        assert_eq!(probe.due_ms[&8], 5_000, "re-enabled after boot: due now");
+
+        let mut warm = FleetSchedule::default();
+        warm.sync(0, &[0], 300, &mut rng);
+        let mut late_warm_due = Vec::new();
+        for idx in 1..9 {
+            warm.sync(5_000, &[0, idx], 300, &mut rng);
+            late_warm_due.push(warm.due_ms[&idx]);
+            warm.sync(5_000, &[0], 300, &mut rng);
+        }
+        assert!(
+            late_warm_due.iter().any(|&at| at > 5_000),
+            "keep-warm keeps its random phase"
+        );
     }
 
     /// An account that leaves the eligible set is forgotten, and coming back
