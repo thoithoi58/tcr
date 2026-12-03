@@ -4,24 +4,24 @@
 
 # tcr
 
-tcr (Team Capacity Router) is a local proxy that runs Claude Code and Codex across multiple subscription accounts.
+tcr (Team Capacity Router) is a local proxy that runs Claude Code, Codex and Kiro across multiple subscription accounts.
 
-Point Claude Code, OpenAI's `codex` CLI, or a tool built on them such as OpenClaw, at it. For each
-request it picks an account by looking at what every account has left in every quota window. It
-keeps a conversation on the account whose prompt cache is already warm, and it shows you what the
-Claude traffic would have cost.
+Point Claude Code, OpenAI's `codex` CLI, Kiro, or a tool built on them such as OpenClaw, at
+tcr. For each request, tcr picks an account by looking at what every account has left in every
+quota window. It keeps a conversation on the account whose prompt cache is already warm, and shows
+you what the Claude traffic would have cost.
 
 [![Latest release](https://img.shields.io/github/v/release/thoithoi58/tcr)](https://github.com/thoithoi58/tcr/releases/latest)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/License-PolyForm%20Noncommercial-yellow.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
 ![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg)
 
-[Website](https://dhkts1.github.io/) · [Install](#install) · [Usage](#usage) · [Compared with other tools](#compared-with-other-tools) · [FAQ](#faq) · [Configuration](docs/configuration.md) · [CLI](docs/cli.md) · [Security](#security)
+[Install](#install) · [Usage](#usage) · [Compared with other tools](#compared-with-other-tools) · [FAQ](#faq) · [Configuration](docs/configuration.md) · [CLI](docs/cli.md) · [Security](#security)
 
-[![Download TcrBar for macOS](https://img.shields.io/badge/Download-TcrBar%20for%20macOS-blue?style=for-the-badge)](https://github.com/thoithoi58/tcr/releases/latest)
+[![Build TcrBar for macOS](https://img.shields.io/badge/Build-TcrBar%20for%20macOS-blue?style=for-the-badge)](#build-tcrbar-yourself)
 [![Install the CLI](https://img.shields.io/badge/Install-the%20CLI-lightgrey?style=for-the-badge)](#install)
 
-<sub>TcrBar is a `.dmg` on the release page</sub>
+<sub>TcrBar is built from source; the release page carries the CLI only</sub>
 
 <img src="assets/tcrbar-panel-healthy.png" alt="TcrBar menu-bar panel showing a healthy pool of accounts" width="400">
 
@@ -45,65 +45,48 @@ Claude traffic would have cost.
 
 ## Install
 
+| Platform | `tcr` CLI | TcrBar menu-bar app |
+|---|---|---|
+| macOS, Apple silicon | prebuilt | [build it yourself](#build-tcrbar-yourself) |
+| macOS, Intel | build from source | [build it yourself](#build-tcrbar-yourself) |
+| Linux, anything else | build from source | no |
+
+**Prebuilt CLI** (Apple silicon only):
+
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/thoithoi58/tcr/main/install.sh | sh
 ```
 
-This installs the `tcr` CLI. This fork's releases carry no signed TcrBar `.dmg`, so on macOS the
-installer skips the menu-bar app and says so; [build TcrBar yourself](#build-tcrbar-yourself)
-instead. Set `TCR_SKIP_UI=1` to skip that step silently.
-
-To install only the `tcr` CLI, on any platform, use the release's own installer:
-
-```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/thoithoi58/tcr/releases/latest/download/tcr-installer.sh | sh
-```
-
-Or build from source with Rust 1.100 or newer (`rust-toolchain.toml` pins the exact version, and
-rustup installs it on the first build). Install the binary with the script and not with `cp`,
-because [macOS kills a running `tcr` that `cp` writes over](CONTRIBUTING.md#installing-it-onto-your-path):
+**From source** (Rust 1.100+; `rust-toolchain.toml` pins the version and rustup fetches it). Use the
+script, not `cp`: [macOS kills a running `tcr` that `cp` overwrites](CONTRIBUTING.md#installing-it-onto-your-path).
 
 ```sh
 cargo build --release
-scripts/install-cli.sh          # places `tcr` at ~/.local/bin/tcr by default
+scripts/install-cli.sh          # places `tcr` at ~/.local/bin/tcr
 ```
 
 ### Build TcrBar yourself
 
-TcrBar, the macOS menu-bar app, is not published as a download here: a `.dmg` that other Macs will
-open has to be signed with an Apple Developer ID and notarized. Build it from a checkout instead.
-You need macOS, Xcode and Rust:
+This fork publishes no TcrBar download. Build it with macOS, Xcode and Rust:
 
 ```sh
 git clone https://github.com/thoithoi58/tcr && cd tcr
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer bash apps/macos/scripts/install.sh
 ```
 
-The script builds the app with its own bundled `tcr`, signs it ad hoc, installs it to
-`/Applications/TcrBar.app` and opens it. If TcrBar is already running it is quit first, and the
-proxy it supervises stops with it, so pick a quiet moment. An ad-hoc signature changes on every
-build, so "Launch at login" may need turning on again after a rebuild. To update, pull and run the
-script again.
+It installs `/Applications/TcrBar.app` with its own bundled `tcr` and opens it. Rerun it to update.
+A running TcrBar is quit first, stopping the proxy it supervises, so pick a quiet moment. Without
+an Apple certificate in your keychain the build is signed ad hoc, and "Launch at login" may need
+turning on again after each rebuild.
 
-| Platform | `tcr` CLI | TcrBar menu-bar app |
-|---|---|---|
-| macOS, Apple silicon (`aarch64-apple-darwin`) | prebuilt | [build it yourself](#build-tcrbar-yourself) |
-| macOS, Intel | build from source | [build it yourself](#build-tcrbar-yourself) |
-| Linux, anything else | build from source | no |
+### Route plain `claude` through tcr
 
-This fork publishes a prebuilt `tcr` for Apple silicon Macs only; on any other platform the
-installers stop with no download, so build from source as shown above. TcrBar and `tcr ui` are
-macOS-only.
+Pick one (both refuse to overwrite an existing `claude` alias, function or base URL, and both take
+`--remove`); TcrBar asks you once. Details: [`tcr setup`](docs/cli.md#tcr-setup).
 
-To make a plain `claude` go through tcr, run one of these. Both refuse to overwrite a `claude`
-alias, function or base URL you already have, and both take `--remove`.
-
-- `tcr setup shell` adds a `claude` function to your shell's startup file, for terminals.
+- `tcr setup shell` adds a `claude` function to your shell's startup file.
 - `tcr setup claude-settings` sets one key in `~/.claude/settings.json`, so every launch goes
-  through tcr. The cost is that `claude` cannot reach Anthropic while tcr is stopped.
-
-TcrBar asks once which one you want, when the pool has a Claude account.
-Details: [`tcr setup`](docs/cli.md#tcr-setup).
+  through tcr, but `claude` cannot reach Anthropic while tcr is stopped.
 
 ### Verify a download
 
@@ -115,8 +98,9 @@ file beside it:
 shasum -a 256 -c tcr-aarch64-apple-darwin.tar.xz.sha256
 ```
 
-TcrBar is signed with a Developer ID certificate and notarized by Apple. The commands that check
-it, and what the checksum does not prove, are in
+This fork publishes no TcrBar download: one you build yourself is signed with your own certificate,
+or ad hoc, and is not notarized. The commands that check a signed build, and what the checksum
+does not prove, are in
 [`docs/architecture.md`](docs/architecture.md#verifying-a-download).
 
 ### Uninstall
@@ -137,7 +121,7 @@ and any `chatgpt.com` entry you added to `NO_PROXY`. Every file `tcr` keeps is l
 ```sh
 tcr login          # PKCE browser flow, once per account you want in the pool
 tcr login --codex  # the same for a Codex (ChatGPT) account, for codex through the pool
-tcr login --from-kiro  # import the kiro-cli login, for kiro-cli through the pool (docs/cli.md)
+tcr login --from-kiro  # import the Kiro login, for Kiro through the pool (docs/cli.md)
 tcr                # start the proxy with the live TUI (q quits)
 tcr run -- <args>  # launch Claude Code already pointed at the proxy
 ```
@@ -197,13 +181,13 @@ config file on its next request. Every flag is in [`docs/cli.md`](docs/cli.md).
 | Command | What it does |
 |---|---|
 | `tcr accounts [--probe]` | List the pool. `--probe` refreshes quota live instead of reading the file. |
-| `tcr status [--json]` | Probe every account and print the pool. `--json` is what the panel reads. |
+| `tcr status [--json]` | Print the pool as the running proxy sees it, probing each account itself when no proxy is up. `--json` is what the panel reads. |
 | `tcr priority <account> [N \| --first \| --last]` | Set the rotation tier. |
 | `tcr enable` / `tcr disable <account>` | Take an account in or out of rotation. |
 | `tcr remove <account>` | Delete an account, disabling it live first. |
-| `tcr control <account> [--clear \| --show]` | Name the Claude account that answers the calls a client makes besides its prompts. |
-| `tcr group ls \| add \| rm \| reserve \| color` | Label accounts, and hold a labelled set back for traffic that asks for it. |
-| `tcr run --group <name>` | Start a session that prefers one group. |
+| `tcr control <account> \| --clear \| --show` | Name the Claude account that answers the calls a client makes besides its prompts. |
+| `tcr group ls \| add \| rm \| reserve \| unreserve \| park \| unpark \| allow-control \| disallow-control \| color` | Label accounts, hold a labelled set back for traffic that asks for it, or park a whole group out of rotation. |
+| `tcr run --group <name>` | Start a Claude session served only by one group's accounts; it falls back to the pool only with `spillToPool`. |
 | `tcr sessions [--json]` | List the sessions the running proxy has seen in the last hour. The panel's Sessions and Tools tabs read the same feed. |
 | `tcr list --json` | Print every Claude account in claude-swap's list format, so CodexBar can show them. Never probes. |
 | `tcr wrap [--days N]` | A usage report from the local ledger: cost, tokens and cache-hit ratio, broken down by model, account and day, and by provider when the period holds Codex traffic. Needs no running proxy. |
@@ -236,15 +220,16 @@ cache. Anthropic keeps a cache for five minutes, or an hour if the client asks f
 session that asked for the hour keeps its pin longer to match.
 
 **Outgoing traffic is paced per organization**, because that is the unit Anthropic limits: two
-accounts in one org share that org's single rate. A looser limit for the whole pool sits behind
+accounts in one org share that org's single rate. A looser limit for each provider's whole pool sits behind
 it. Quota probes are reads that spend nothing and keep an idle account's numbers current. Each
 account runs them on its own random schedule, so the pool never sends them to Anthropic all at
 once on a fixed beat, and a restart scatters them again instead of lining them up.
 
-**Everything is priced.** Every request served goes into a local ledger, priced at the API list
+**Spend is tracked.** Every request served goes into a local ledger, priced at the API list
 price of its model's own provider, per account and per model, split into input, output, cache
 reads and cache writes. No OpenAI model has a built-in price, so a Codex request stays unpriced
-until [`pricing`](docs/configuration.md#pricing-and-usageretentiondays) names its model. The
+until [`pricing`](docs/configuration.md#pricing-and-usageretentiondays) names its model. A Kiro
+request, billed in credits, has no built-in price either. The
 panel shows today's spend, the burn rate over the last hour and the cache hit rate; the terminal
 dashboard shows no spend. The ledger reloads from disk when the proxy starts, so a restart does
 not reset the day. None of this is a bill: these accounts are subscriptions, and list price is the
@@ -255,7 +240,7 @@ holding both shows the priced part next to the count it could not price.
 OAuth tokens refresh in the background, so accounts do not expire while you work. Accounts can
 carry labels, and a labelled set can be *reserved* so only traffic that asks for it goes there. One
 account can be named to answer the identity checks and other calls a client makes besides its
-prompts, and prompts never go to that account. You can add, enable, disable and remove accounts
+prompts, and by default prompts never go to that account. You can add, enable, disable and remove accounts
 while the proxy runs, which matters because a restart is what risks your warm pins.
 
 **Codex accounts rotate too.** The pool can also hold ChatGPT logins for OpenAI's `codex` CLI,
@@ -271,6 +256,12 @@ are picked, refreshed and probed the same way Claude's are, and `tcr doctor --co
 are in [`docs/cli.md`](docs/cli.md#--from-codex-importing-the-login-codex-already-has); what tcr
 does with a Codex request is in [`docs/architecture.md`](docs/architecture.md#codex-requests).
 
+**Kiro accounts too.** `tcr login --from-kiro` imports the login Kiro already holds, and a
+Kiro account then serves Kiro's calls through the pool. With `"kiroServesClaude": true`
+(off by default, read at boot) a Kiro account can also serve Claude Code's `/v1/messages` when its
+model list has the requested family; it never serves `count_tokens`. See
+[`docs/cli.md`](docs/cli.md#claude-code-on-a-kiro-account).
+
 **OpenClaw runs on the pool too.** Started with the proxy settings tcr gives its own launches,
 [OpenClaw](https://github.com/openclaw/openclaw) sends its Claude turns through the real `claude`
 binary and its ChatGPT turns through tcr's Codex accounts, with no change to either project. The
@@ -283,12 +274,14 @@ the running proxy's own state instead. TcrBar lives entirely in the menu bar, wi
 and no window. Its icon shows the capacity left across the whole pool rather than the worst
 account, because in a rotating pool one used-up account is the rotation working, not an alarm.
 
-TcrBar and the terminal dashboard both show Claude and Codex separately. TcrBar counts each
-provider on its own, except the menu-bar count, which totals every provider ("4/6"); the menu-bar icon follows
+Once the pool holds more than Claude accounts, TcrBar shows each provider (Claude, Codex, Kiro)
+separately. It counts each provider on its own, except the menu-bar count, which totals every provider ("4/6"); the menu-bar icon follows
 whichever provider has less left unless Settings pins it to one, the strip under the tabs gives
-each provider its own row, and the Accounts tab has a CLAUDE and a CODEX section. The dashboard's
-banner gives each provider its own segment (`CLAUDE 1/3 eligible │ CODEX 2/4 eligible`), and its
-account list a section each. `tcr status --json` marks each Codex row `"provider": "codex"`.
+each provider its own row, and the Accounts tab has a section per provider. The dashboard's
+banner splits into `CLAUDE 1/3 eligible │ CODEX 2/4 eligible` once the pool holds a Codex account
+and is one `FLEET` segment otherwise; its account list puts Claude accounts in one section and
+every other provider's in a second. `tcr status --json` marks each Codex row `"provider": "codex"` and each Kiro row
+`"provider": "kiro"`.
 
 The panel has four tabs. **Accounts** has one row per account, with a line for each quota window
 showing a bar, a percentage and the countdown to that window's reset. Each row also shows whether
@@ -357,7 +350,7 @@ account on a 401, 429, 529 or connection failure.
 
 Quota numbers come from the response headers of traffic `tcr` already serves. Between requests, a
 probe that spends nothing keeps them fresh: Anthropic's OAuth usage endpoint for a Claude account,
-Codex's `/backend-api/wham/usage` for a Codex one. The probe never calls `/v1/messages`, so an
+Codex's `/backend-api/wham/usage` for a Codex one, and Kiro's `GetUsageLimits` for a Kiro one. The probe never calls `/v1/messages`, so an
 idle account's bars stay accurate instead of freezing at their last served value. A window whose
 reset time has passed counts as unused again, checked against the clock each time it is read, so
 neither the display nor the scheduler can act on a stale bar. The request-flow diagram, the
@@ -378,7 +371,8 @@ credential never leaves the borrower's Mac and the lender never learns it.
 
 Pairing and every peer stream run over the
 [Noise Protocol Framework](https://noiseprotocol.org/noise.html). A first pairing uses `XX` (both
-sides learn each other's key, and the six digits come from the handshake hash), a return visit to
+sides learn each other's key, and the six digits come from the handshake hash plus a random value from each Mac, the answering
+Mac committing to its value before it sees the other's), a return visit to
 a Mac you already trust uses `IK`, and `IKpsk1` is for when a join key has been passed around.
 WireGuard is built on the same handshake family, and if you want to understand how any
 Diffie-Hellman based authentication works, that one spec is the best hour you can spend.
@@ -413,12 +407,13 @@ hold, and `tcr import --yes` takes the new ones ([docs/cli.md](docs/cli.md#tcr-i
 
 ## FAQ
 
-### How do I use Claude Code with more than one Claude account?
+<details>
+<summary><b>How do I use Claude Code with more than one Claude account?</b></summary>
 
-Install `tcr`, run `tcr login` once for each account, start the proxy with `tcr` (or let TcrBar run
-it), and launch Claude Code with `tcr run`. Every request then goes through the proxy, which picks
-an account from the pool. If you are already logged in to Claude Code, the first run imports that
-login, so you only log in to the others.
+Install `tcr`, start the proxy with `tcr` (or let TcrBar run it), run `tcr login` once for each
+account, and launch Claude Code with `tcr run`. Every request then goes through the proxy, which
+picks an account from the pool. If you are already logged in to Claude Code, the first start with
+an empty pool imports that login, so you only log in to the others.
 
 Claude Code has its own answer: `CLAUDE_CONFIG_DIR` moves its configuration directory, and
 [Anthropic's docs](https://code.claude.com/docs/en/env-vars) suggest it for running accounts side
@@ -428,7 +423,10 @@ for every request instead. `tcr` does not read `CLAUDE_CONFIG_DIR`: the import t
 default login, and [`docs/cli.md`](docs/cli.md#--from-claude-code-importing-the-login-claude-already-has)
 says how to point it at another file.
 
-### Does switching accounts lose the prompt cache?
+</details>
+
+<details>
+<summary><b>Does switching accounts lose the prompt cache?</b></summary>
 
 Yes. Anthropic keeps the prompt cache per account, so a conversation that moves arrives cold and
 writes its whole cache again. A cache write bills at 1.25 times the input price and a cache read at
@@ -439,27 +437,41 @@ it would send new conversations elsewhere. It moves only when that account canno
 request. Pins are saved to disk, so a restart keeps them for conversations still within the cache
 lifetime.
 
-### How long does the cache stay warm?
+</details>
+
+<details>
+<summary><b>How long does the cache stay warm?</b></summary>
 
 Five minutes after its last use, unless the request asks for an hour. From 1.1.19 `tcr` asks for
-the hour on every Claude request, so a conversation you come back to within the hour resumes warm
+the hour on every Claude request by default, so a conversation you come back to within the hour resumes warm
 instead of writing its cache again. On a subscription the hour costs the five-hour window the same
 as five minutes does (measured 2026-10-06). `cacheTtlRewrite` in
-[`docs/configuration.md`](docs/configuration.md) turns it off.
+[`docs/configuration.md`](docs/configuration.md) turns it off, and it starts off when the config
+holds an account whose `type` tcr does not recognize.
 
-### What happens when an account runs out?
+</details>
+
+<details>
+<summary><b>What happens when an account runs out?</b></summary>
 
 New conversations skip any account that is close to a limit, waiting out a rate limit, or out of
 the per-model window a request needs, and go to the account the quota rules pick next. A
 conversation already on that account moves once, and pays one cache rebuild.
 
-### Does it run on Linux, and with API keys?
+</details>
 
-The `tcr` CLI and terminal dashboard run on Linux as static builds for x86_64 and aarch64. TcrBar,
-the menu-bar app, is macOS only. Accounts are Claude subscriptions logged in through the browser,
-or ChatGPT logins for Codex, signed in with `tcr login --codex` or imported with
-`tcr login --from-codex`. `tcr` does not serve Anthropic API keys, and refuses a Codex login made
+<details>
+<summary><b>Does it run on Linux, and with API keys?</b></summary>
+
+The `tcr` CLI and terminal dashboard run on Linux when built from source; prebuilt releases are for
+Apple silicon Macs only. TcrBar, the menu-bar app, is macOS only. Accounts are Claude
+subscriptions logged in through the browser, ChatGPT logins for Codex, signed in with
+`tcr login --codex` or imported with `tcr login --from-codex`, or Kiro logins imported with
+`tcr login --from-kiro`
+([`docs/cli.md`](docs/cli.md#--from-kiro-importing-the-login-kiro-cli-already-has)). `tcr` does not serve Anthropic API keys, and refuses a Codex login made
 with an API key too ([`docs/cli.md`](docs/cli.md#--from-codex-importing-the-login-codex-already-has)).
+
+</details>
 
 ## Documentation
 
@@ -479,8 +491,9 @@ Read this before you run it.
 **Listening only on localhost does not keep other programs out.** `tcr` listens on `127.0.0.1`,
 but every process and container on the host can reach it there. The proxy does not ask local
 callers for an API key when it forwards, and nothing creates a `proxy.apiKey` for you, so on a
-default install the only check is being on this host. Set a key if you want a tighter boundary
-than that.
+default install the only check is being on this host. Setting `proxy.apiKey` locks the `/_tcr/`
+control routes, but loopback callers are still forwarded without it, so a key does not keep other
+local programs off the proxy.
 
 **The forward proxy is an open tunnel on purpose.** It may decrypt only three hosts:
 `api.anthropic.com`, `platform.claude.com` and `chatgpt.com`. Every other `CONNECT` target is
@@ -496,7 +509,8 @@ through untouched otherwise.
 alongside ours. Those paths are Anthropic's `/v1/messages` and `/v1/messages/count_tokens`, and
 Codex's `responses`, `images/generations`, `images/edits`, `memories/trace_summarize` and
 `alpha/search` under `/backend-api/codex/`. On Codex's paths it also replaces the client's
-`chatgpt-account-id` header with the serving account's.
+`chatgpt-account-id` header with the serving account's. Kiro's `GenerateAssistantResponse` call is
+re-credentialed the same way, and its `profileArn` is swapped for the serving account's.
 
 The one exception is a Codex request that names its own workspace routing
 (`x-openai-account-routing-override` or `x-openai-fedramp`, which `codex` sends for a
@@ -530,26 +544,29 @@ than in a public issue.
 
 `tcr` has no telemetry and no crash reporting. Your config, logs, session pins and OAuth tokens are
 files on your own disk. It makes two kinds of outbound call: to Anthropic on your behalf (and,
-for Codex accounts, to OpenAI at `chatgpt.com` and `auth.openai.com`), and to GitHub to check for
-a newer version.
+for Codex accounts, to OpenAI at `chatgpt.com` and `auth.openai.com`; for Kiro accounts, to AWS at
+`q.<region>.amazonaws.com` and `oidc.<region>.amazonaws.com`), and to GitHub to check for a newer
+version. If you turn peers on, it also talks to the other Macs you pair with.
 
 The cost falls on whoever hits a bug. There is no error stream to search and no session to replay,
-so a good bug report is worth more here than in a project that watches its users. #323 was
+so a good bug report is worth more here than in a project that watches its users. [Upstream #323](https://github.com/dhkts1/tcr/issues/323) was
 diagnosed from a screenshot and four log lines someone pasted.
 
-Instead of watching you, it signs things. The app is codesigned with a Developer ID certificate,
+Instead of watching you, it signs things. A TcrBar release build is codesigned with a Developer ID certificate,
 notarized by Apple and stapled, and every update is signed again with a Sparkle EdDSA key that your
-installed copy checks before it runs anything. Counting them all, there are seven signing secrets
+installed copy checks before it runs anything (this fork publishes no TcrBar build; one you build
+yourself is signed as [Build TcrBar yourself](#build-tcrbar-yourself) describes). Counting them all, there are seven signing secrets
 for the release, all deliberately removed from this repository on 2026-08-09 and now kept on one
 Mac and in one 1Password item. On top of those come a local CA on your machine that makes a fresh
 leaf certificate every time the proxy starts, your per-account OAuth tokens, and the proxy's own
 API key.
 
-That is a lot of keys for a tool that rotates Claude accounts. The reasoning is in
+That is a lot of keys for a tool that rotates subscription accounts. The reasoning is in
 [docs/RELEASING.md](docs/RELEASING.md): this repository is public, collaborators have push access,
 and Sparkle's private key does more than protect a build artifact. It decides what every copy
 already installed will run. A key that is not stored here cannot be stolen from here.
 
 ## License
 
-Licensed under PolyForm Noncommercial 1.0.0; see [`LICENSE`](LICENSE).
+Licensed under PolyForm Noncommercial 1.0.0, except `integrations/openclaw/tcr`, which is MIT-0;
+see [`LICENSE`](LICENSE).
