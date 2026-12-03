@@ -237,10 +237,11 @@ async fn translate_stream_flushes_finish_after_upstream_ends() {
         .chunks(7)
         .map(|c| Ok::<_, reqwest::Error>(Bytes::copy_from_slice(c)));
     let t = SseTranslator::new("claude-opus-4.5", 200_000);
-    let out: Vec<u8> = kiro_bridge::reply::translate_stream(futures::stream::iter(chunks), t)
-        .map(|r| r.unwrap().to_vec())
-        .concat()
-        .await;
+    let out: Vec<u8> =
+        kiro_bridge::reply::translate_stream(futures::stream::iter(chunks), t, false)
+            .map(|r| r.unwrap().to_vec())
+            .concat()
+            .await;
     assert_eq!(types(&parse(&out)).last(), Some(&"message_stop"));
 }
 
@@ -255,9 +256,10 @@ async fn translate_stream_framing_error_becomes_error_event() {
     ]
     .map(|c| Ok::<_, reqwest::Error>(Bytes::from(c)));
     let t = SseTranslator::new("claude-opus-4.5", 200_000);
-    let items: Vec<_> = kiro_bridge::reply::translate_stream(futures::stream::iter(chunks), t)
-        .collect()
-        .await;
+    let items: Vec<_> =
+        kiro_bridge::reply::translate_stream(futures::stream::iter(chunks), t, false)
+            .collect()
+            .await;
     let out: Vec<u8> = items
         .into_iter()
         .flat_map(|r| r.expect("no transport error reaches the client").to_vec())
@@ -305,5 +307,50 @@ fn metadata_stop_reason_maps_without_tool_events() {
         bytes.extend(event("metadataEvent", json!({"stopReason":reason})));
         let ev = run_to_eof(&bytes);
         assert_eq!(ev[ev.len() - 2]["delta"]["stop_reason"], want);
+    }
+}
+
+/// A burst of text that arrives in one read is cut into pieces and spread out, never handed
+/// to the client in one lump; unpaced, the same burst goes out at once.
+#[tokio::test]
+async fn paced_stream_spreads_a_burst() {
+    use futures::StreamExt;
+    let text = "x".repeat(160);
+    let mut burst = event("assistantResponseEvent", json!({ "content": text }));
+    burst.extend(event("metadataEvent", json!({"stopReason":"END_TURN"})));
+    for paced in [true, false] {
+        let chunks = [Ok::<_, reqwest::Error>(Bytes::from(burst.clone()))];
+        let t = SseTranslator::new("m", 1000);
+        let start = Instant::now();
+        let out: Vec<u8> =
+            kiro_bridge::reply::translate_stream(futures::stream::iter(chunks), t, paced)
+                .map(|r| r.unwrap().to_vec())
+                .concat()
+                .await;
+        let took = start.elapsed();
+        let ev = parse(&out);
+        let deltas: Vec<&str> = ev
+            .iter()
+            .filter_map(|e| e["delta"]["text"].as_str())
+            .collect();
+        assert_eq!(deltas.concat(), text);
+        assert_eq!(deltas.len(), 20, "160 chars in pieces of 8");
+        assert_eq!(types(&ev).last(), Some(&"message_stop"));
+        if paced {
+            // 25 events in the backlog: 24 gaps of 500/25 = 20 ms.
+            assert!(
+                took >= Duration::from_millis(400),
+                "paced took {took:?}"
+            );
+            assert!(
+                took < Duration::from_millis(1500),
+                "paced took {took:?}"
+            );
+        } else {
+            assert!(
+                took < Duration::from_millis(100),
+                "unpaced took {took:?}"
+            );
+        }
     }
 }
