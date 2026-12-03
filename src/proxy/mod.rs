@@ -6095,6 +6095,7 @@ async fn handle_request(
                 futures::future::Either::Left(Box::pin(kiro_bridge::reply::translate_stream(
                     resp.bytes_stream(),
                     kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),
+                    client_streams(&body_bytes),
                 )))
             }
             _ => futures::future::Either::Right(

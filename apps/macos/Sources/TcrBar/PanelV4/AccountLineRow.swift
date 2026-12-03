@@ -5,7 +5,7 @@ import TcrBarCore
 /// thirteen-account fleet fits the list's 520 pt cap instead of six cards of it.
 ///
 /// What a line leaves out is on purpose and is not lost: the email domain, the
-/// plan, the pills, the spend tail and the per-row gear are the account card's,
+/// plan, the pills and the spend tail are the account card's,
 /// which option H shows on hover (unit H2). Every word that IS drawn comes from
 /// `TcrBarCore/AccountLine.swift`, where it is tested.
 ///
@@ -16,9 +16,10 @@ import TcrBarCore
 /// panel by ``AccountLineFit``, never per row, and a name too long for the
 /// room truncates rather than taking the labels with it.
 ///
-/// ## The actions, without a gear
+/// ## The actions
 ///
-/// The whole line is the actions menu: a click opens the same items the
+/// The whole line is the actions menu, and a waiting line ends in the card's
+/// gear (``LineGear``) so it reads as one: a click opens the same items the
 /// right-click menu has, from the one definition in `AccountRow`. A `Menu`
 /// styled `.button` with a `.plain` button style draws its label as written;
 /// `.borderlessButton` would flatten the row to its name alone (measured on a
@@ -168,6 +169,23 @@ struct AccountLineRow<MenuItems: View>: View {
     }
 }
 
+/// The card's gear, on a waiting line too, so a parked account wears the same
+/// affordance as a card beside it (operator, 2026-12-03: "i want the UI to
+/// consistent"). Drawing only: the whole line is already the menu it opens. A
+/// waiting line has room to spare after its signal. A LIVE line does not: its
+/// width taken from ``V4/lineRoom`` thinned the bars to a sliver in scene
+/// `27-kiro-cards`, so a live line keeps no gear.
+struct LineGear: View {
+    var body: some View {
+        Image(systemName: "gearshape")
+            .font(Tok.bodyFont).lineSpacing(Tok.bodyLineSpacing)
+            .foregroundStyle(Tok.inkDim)
+            .frame(width: NameRowFit.actionsSlotWidth)
+            // The line's own label names the control; the glyph would be read twice.
+            .accessibilityHidden(true)
+    }
+}
+
 /// `.wline`: an account that is waiting, out of tokens or parked. The dot, the
 /// name, how much of the week is used, and when it is back.
 struct WaitingLineRow<MenuItems: View>: View {
@@ -237,6 +255,7 @@ struct WaitingLineRow<MenuItems: View>: View {
                     .lineLimit(1)
                     .fixedSize()
             }
+            LineGear()
         }
         .frame(minHeight: V4.waitRowHeight)
         .contentShape(Rectangle())
