@@ -338,19 +338,10 @@ async fn paced_stream_spreads_a_burst() {
         assert_eq!(types(&ev).last(), Some(&"message_stop"));
         if paced {
             // 25 events in the backlog: 24 gaps of 500/25 = 20 ms.
-            assert!(
-                took >= Duration::from_millis(400),
-                "paced took {took:?}"
-            );
-            assert!(
-                took < Duration::from_millis(1500),
-                "paced took {took:?}"
-            );
+            assert!(took >= Duration::from_millis(400), "paced took {took:?}");
+            assert!(took < Duration::from_millis(1500), "paced took {took:?}");
         } else {
-            assert!(
-                took < Duration::from_millis(100),
-                "unpaced took {took:?}"
-            );
+            assert!(took < Duration::from_millis(100), "unpaced took {took:?}");
         }
     }
 }
