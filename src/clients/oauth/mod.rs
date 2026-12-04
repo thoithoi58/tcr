@@ -418,6 +418,7 @@ impl TokenRefresher for NoRefresh {
     }
 }
 
+mod access;
 pub mod codex;
 pub mod kiro;
 pub use kiro::KiroRefresh;
@@ -425,4 +426,5 @@ mod profile;
 #[cfg(test)]
 mod tests;
 
+pub use access::{fetch_access, fetch_access_at};
 pub use profile::*;
