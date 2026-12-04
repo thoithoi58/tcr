@@ -310,10 +310,10 @@ fn metadata_stop_reason_maps_without_tool_events() {
     }
 }
 
-/// A burst of text that arrives in one read is cut into pieces and spread out, never handed
-/// to the client in one lump; unpaced, the same burst goes out at once.
+/// Pacing spaces events out with a 15ms gap; unpaced streams deliver immediately. Text is no
+/// longer split into pieces — Claude Code draws whole terminal rows anyway.
 #[tokio::test]
-async fn paced_stream_spreads_a_burst() {
+async fn paced_stream_delays_unpaced_does_not() {
     use futures::StreamExt;
     let text = "x".repeat(160);
     let mut burst = event("assistantResponseEvent", json!({ "content": text }));
@@ -334,12 +334,12 @@ async fn paced_stream_spreads_a_burst() {
             .filter_map(|e| e["delta"]["text"].as_str())
             .collect();
         assert_eq!(deltas.concat(), text);
-        assert_eq!(deltas.len(), 54, "160 chars in pieces of 3");
+        assert_eq!(deltas.len(), 1, "text goes through as one delta");
         assert_eq!(types(&ev).last(), Some(&"message_stop"));
         if paced {
-            // 54 deltas alone are 53 gaps of 15 ms.
-            assert!(took >= Duration::from_millis(795), "paced took {took:?}");
-            assert!(took < Duration::from_millis(1500), "paced took {took:?}");
+            // 5 events (start, block_start, delta, block_stop, msg_delta, msg_stop) = 4 gaps of 15ms.
+            assert!(took >= Duration::from_millis(60), "paced took {took:?}");
+            assert!(took < Duration::from_millis(500), "paced took {took:?}");
         } else {
             assert!(took < Duration::from_millis(100), "unpaced took {took:?}");
         }
