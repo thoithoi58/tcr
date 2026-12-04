@@ -16,7 +16,7 @@ you what the Claude traffic would have cost.
 ![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
 ![macOS and Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg)
 
-[Install](#install) · [Usage](#usage) · [Compared with other tools](#compared-with-other-tools) · [FAQ](#faq) · [Configuration](docs/configuration.md) · [CLI](docs/cli.md) · [Security](#security)
+[Install](#install) · [Usage](#usage) · [FAQ](#faq) · [Configuration](docs/configuration.md) · [CLI](docs/cli.md) · [Security](#security)
 
 [![Build TcrBar for macOS](https://img.shields.io/badge/Build-TcrBar%20for%20macOS-blue?style=for-the-badge)](#build-tcrbar-yourself)
 [![Install the CLI](https://img.shields.io/badge/Install-the%20CLI-lightgrey?style=for-the-badge)](#install)
@@ -133,7 +133,8 @@ token works only once, so the first time tcr refreshes the imported login, `clau
 log in through the browser once. tcr warns you about this on every import, and
 [`docs/cli.md`](docs/cli.md) has the details.
 
-To point a client at the proxy yourself instead of using `tcr run`:
+<details>
+<summary>To point a client at the proxy yourself instead of using <code>tcr run</code></summary>
 
 ```sh
 export ANTHROPIC_BASE_URL=http://127.0.0.1:3456   # base-URL mode
@@ -167,6 +168,8 @@ Each client takes its CA from a different place:
 - A pooled Codex launch sets `CODEX_CA_CERTIFICATE` only if you have not, and leaves an explicit
   `NODE_EXTRA_CA_CERTS` alone. Shell tools retain the caller's proxy and CA settings,
   connecting directly when the caller configured no proxy.
+
+</details>
 
 The config lives at `~/.config/tcr.json`. `name` and `accessToken` are the only required keys.
 Every other key, its default and the file's permissions are in
@@ -378,33 +381,6 @@ WireGuard is built on the same handshake family, and if you want to understand h
 Diffie-Hellman based authentication works, that one spec is the best hour you can spend.
 [`docs/peers.md`](docs/peers.md) covers finding, trusting, lending and what each step sends.
 
-## Compared with other tools
-
-Several tools let Claude Code use more than one account. They differ in where they sit: a proxy in
-the request path chooses an account for every request, while a switcher changes which login Claude
-Code itself holds.
-
-| Tool | How it switches | How it picks an account | Keeps each conversation on one account | Runs on | License |
-|---|---|---|---|---|---|
-| **tcr** | Local proxy in the request path | Every request, by what is left in the five-hour, weekly and per-model weekly windows | Yes, always; moves only when that account cannot serve | macOS, Linux | PolyForm Noncommercial |
-| [claude-swap](https://github.com/realiti4/claude-swap) | Swaps Claude Code's stored login, for the whole machine or one terminal | By hand, next in turn, or automatically at a five-hour or seven-day threshold | Per terminal with `cswap run`; a switch moves the running session, which its README says rebuilds the cache | macOS, Linux, Windows | MIT |
-| [teamclaude](https://github.com/KarpelesLab/teamclaude) | Local proxy in the request path | Rotates when the five-hour or weekly window reaches a threshold, and tracks the per-model weekly cap | Opt-in with `distributeSessions`, off by default | Node.js 20+ | MIT |
-| [ccs](https://github.com/kaitranntt/ccs) | Launches Claude Code with a chosen profile; account pools go through a local proxy | Profile chosen at launch; the proxy rotates round-robin by default, or fills one account first with pool routing on | Opt-in: [pool routing](https://docs.ccs.kaitran.ca/features/pool) holds a conversation on one account for up to an hour | macOS, Linux, Windows | MIT |
-| [Quotio](https://github.com/nguyenphutrong/quotio) | macOS app that manages a local proxy (CLIProxyAPI) | Round-robin or fill-first | Not stated in its README | macOS app; CLI on macOS and Linux | MIT |
-| [cux](https://github.com/inulute/cux) | Swaps the login, restarts Claude Code and resumes the conversation | On a rate limit by default, with optional five-hour and seven-day thresholds | No: moving the conversation is how it works | Linux, macOS, Windows | GPL-3.0 |
-| [cc-account-switcher](https://github.com/ming86/cc-account-switcher) | Swaps the stored login while Claude Code is closed | By hand | Not stated in its README | macOS, Linux, WSL | MIT |
-
-Each row comes from that project's own README and docs, read on 2026-10-13. "Not stated" means its
-README does not say, not that the tool cannot.
-
-Another tool fits better if you need Windows (claude-swap, ccs, cux), want Gemini or other
-providers behind the same tool (teamclaude, ccs, Quotio), want no proxy in the request path
-(claude-swap, cux, cc-account-switcher), or need an open-source license for commercial use (every
-other row).
-
-Moving to tcr from claude-swap, Quotio, ccs or CLIProxyAPI: `tcr import` lists the logins they
-hold, and `tcr import --yes` takes the new ones ([docs/cli.md](docs/cli.md#tcr-import)).
-
 ## FAQ
 
 <details>
@@ -540,31 +516,9 @@ of the requests it serves, by design, and lends at most half of any window.
 Found a security issue? Please report it privately through GitHub's security advisories rather
 than in a public issue.
 
-## It does not phone home
+### Privacy
 
-`tcr` has no telemetry and no crash reporting. Your config, logs, session pins and OAuth tokens are
-files on your own disk. It makes two kinds of outbound call: to Anthropic on your behalf (and,
-for Codex accounts, to OpenAI at `chatgpt.com` and `auth.openai.com`; for Kiro accounts, to AWS at
-`q.<region>.amazonaws.com` and `oidc.<region>.amazonaws.com`), and to GitHub to check for a newer
-version. If you turn peers on, it also talks to the other Macs you pair with.
-
-The cost falls on whoever hits a bug. There is no error stream to search and no session to replay,
-so a good bug report is worth more here than in a project that watches its users. [Upstream #323](https://github.com/dhkts1/tcr/issues/323) was
-diagnosed from a screenshot and four log lines someone pasted.
-
-Instead of watching you, it signs things. A TcrBar release build is codesigned with a Developer ID certificate,
-notarized by Apple and stapled, and every update is signed again with a Sparkle EdDSA key that your
-installed copy checks before it runs anything (this fork publishes no TcrBar build; one you build
-yourself is signed as [Build TcrBar yourself](#build-tcrbar-yourself) describes). Counting them all, there are seven signing secrets
-for the release, all deliberately removed from this repository on 2026-08-09 and now kept on one
-Mac and in one 1Password item. On top of those come a local CA on your machine that makes a fresh
-leaf certificate every time the proxy starts, your per-account OAuth tokens, and the proxy's own
-API key.
-
-That is a lot of keys for a tool that rotates subscription accounts. The reasoning is in
-[docs/RELEASING.md](docs/RELEASING.md): this repository is public, collaborators have push access,
-and Sparkle's private key does more than protect a build artifact. It decides what every copy
-already installed will run. A key that is not stored here cannot be stolen from here.
+`tcr` sends no diagnostics. Your config, logs and tokens stay on your disk. It talks only to Anthropic (and OpenAI/AWS for Codex/Kiro accounts), GitHub for update checks, and any peers you pair with.
 
 ## License
 
