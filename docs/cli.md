@@ -670,6 +670,12 @@ chat call and converts the reply back. Only `/v1/messages` is bridged, never `co
   uncached, a cold prefix, as any move between accounts does.
 - A turn Kiro served has `served_model=` on its `request usage` log line, naming the Kiro model;
   a turn Anthropic served has no such field.
+- Kiro gives each account one of two chat APIs, and the other one answers
+  `AccessDeniedException`. tcr sends `CreateResponse` (`POST /v1/responses`, the API kiro-cli 3.8
+  uses) first. On that refusal it retries the same turn once on `GenerateAssistantResponse`, and
+  the reverse for an account already known to use that API. The API that answered is kept on the
+  account's row as `kiroApi`, so the extra call happens on its first turn only, and again only if
+  Kiro moves the account. Each move logs `learned this Kiro account's chat API`.
 
 To turn it off, set the key to `false` or remove it, then restart.
 

@@ -263,6 +263,14 @@ large for that model's input limit goes to Anthropic instead
 ([`cli.md`](cli.md#claude-code-on-a-kiro-account)). To stop it, set `kiroServesClaude` to `false` or
 remove it, then restart.
 
+**`Kiro refused chat for: <account>.`** A 502 for a Claude turn that every Kiro account tried
+refused with a 403. Before this answer, tcr has already retried an `AccessDeniedException` on Kiro's
+other chat API ([`cli.md`](cli.md#claude-code-on-a-kiro-account)), so the cause is usually the
+account's access, not a stale login. A re-login with a different SSO or region does not change it.
+Run `kiro-cli chat --no-interactive "say ok"` with the same login. If that also fails, check the
+account's Kiro subscription. If it works, the log's `upstream error response` lines for the account
+carry Kiro's own message for each API. The account is held out for 120 seconds after each refusal.
+
 **`No Claude account is configured in tcr; Kiro accounts serve only /v1/messages turns that fit
 their model.`** A 400 from a pool whose only accounts are Kiro's, for a request no Kiro account can
 take: `count_tokens`, any other path, a turn asking for web search, or a turn too large for the

@@ -333,6 +333,7 @@ impl Manager {
                         .kiro_client_secret
                         .clone_from(&matched.kiro_client_secret);
                     account.kiro_client_secret_expires_at = matched.kiro_client_secret_expires_at;
+                    account.kiro_api = matched.kiro_api.and_then(config::KiroApi::known);
                     changed.push(format!("{}: back in the config", account.name));
                     if fresh.control_account_name() == Some(account.name.as_str()) {
                         let mut control = self

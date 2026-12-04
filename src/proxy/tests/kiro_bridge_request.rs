@@ -270,3 +270,112 @@ fn request_shape_reports_shapes_and_no_content() {
         json!([{ "name": "Read", "has_schema": true }, { "name": "Bash", "has_schema": true }])
     );
 }
+
+fn convert_responses(body: Value) -> Value {
+    let out = kiro_bridge::request::to_responses_request(body.to_string().as_bytes(), &ctx())
+        .expect("converts");
+    serde_json::from_slice(&out).expect("json out")
+}
+
+#[test]
+fn responses_request_carries_the_captured_top_level_shape() {
+    let v = convert_responses(json!({
+        "system": "S",
+        "messages": [{"role": "user", "content": "hi"}],
+        "tools": [{"name": "bash", "description": "d", "input_schema": {"type": "object"}}],
+    }));
+    assert_eq!(v["model"], "claude-sonnet-4.6");
+    assert_eq!(v["stream"], true);
+    assert_eq!(v["origin"], "KIRO_CLI");
+    assert_eq!(v["profileArn"], ARN);
+    assert_eq!(v["metadata"]["kiro:conversation_id"], ctx().conversation_id);
+    assert_eq!(v["input"][0]["role"], "user");
+    assert!(v["input"][0]["content"].as_str().unwrap().starts_with('S'));
+    assert_eq!(v["tools"][0]["type"], "function");
+    assert_eq!(v["tools"][0]["name"], "bash");
+    assert_eq!(v["tools"][0]["parameters"]["type"], "object");
+    assert!(v.get("conversationState").is_none());
+}
+
+#[test]
+fn responses_request_turns_tool_calls_and_results_into_items() {
+    let v = convert_responses(json!({"messages": [
+        {"role": "user", "content": "run it"},
+        {"role": "assistant", "content": [
+            {"type": "text", "text": "ok"},
+            {"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "ls"}},
+        ]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1", "content": "out"},
+        ]},
+    ]}));
+    let kinds: Vec<_> = v["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            i["type"]
+                .as_str()
+                .or_else(|| i["role"].as_str())
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["user", "assistant", "function_call", "function_call_output"]
+    );
+    let call = &v["input"][2];
+    assert_eq!(call["call_id"], "toolu_1");
+    assert_eq!(call["name"], "bash");
+    // `arguments` is a JSON string, as the captured kiro-cli request sends it.
+    assert_eq!(
+        serde_json::from_str::<Value>(call["arguments"].as_str().unwrap()).unwrap(),
+        json!({"command": "ls"})
+    );
+    assert_eq!(v["input"][3]["call_id"], "toolu_1");
+    assert_eq!(v["input"][3]["output"], "out");
+}
+
+#[test]
+fn responses_request_rejects_a_body_without_messages() {
+    assert!(kiro_bridge::request::to_responses_request(b"{}", &ctx()).is_err());
+}
+
+#[test]
+fn responses_request_drops_server_tools_and_omits_images() {
+    let v = convert_responses(json!({
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "look"},
+            {"type": "image", "source": {"type": "base64", "data": "AAAA"}},
+        ]}],
+        "tools": [
+            {"name": "bash", "input_schema": {"type": "object"}},
+            {"type": "web_search_20250305", "name": "web_search"},
+        ],
+    }));
+    assert_eq!(v["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(v["input"][0]["content"], "look\n[image omitted]");
+}
+
+#[test]
+fn responses_request_shape_reports_shapes_and_no_content() {
+    let v = convert_responses(json!({
+        "system": "secret system",
+        "messages": [
+            {"role": "user", "content": "secret prompt"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {"command": "secret"}},
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1", "content": "secret out"},
+            ]},
+        ],
+        "tools": [{"name": "bash", "input_schema": {"type": "object"}}],
+    }));
+    let shape = request_shape(&v).to_string();
+    assert!(!shape.contains("secret"), "{shape}");
+    assert!(!shape.contains(ARN), "{shape}");
+    assert!(shape.contains("function_call_output"), "{shape}");
+    assert!(shape.contains("bash"), "{shape}");
+}

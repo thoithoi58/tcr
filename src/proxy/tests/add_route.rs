@@ -789,6 +789,7 @@ async fn probe_add_capabilitys_blank_body_is_a_stamped_400_and_mutates_nothing()
         kiro_client_id: None,
         kiro_client_secret: None,
         kiro_client_secret_expires_at: None,
+        kiro_api: None,
         extra: serde_json::Map::new(),
     };
     let resp = client

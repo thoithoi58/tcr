@@ -356,6 +356,8 @@ impl Manager {
                                     .clone_from(&account.kiro_client_secret);
                                 row.kiro_client_secret_expires_at =
                                     account.kiro_client_secret_expires_at;
+                                // The login may come with the account on the other API arm.
+                                row.kiro_api = None;
                             }
                             crate::base::provider::Provider::Codex => {
                                 row.login_error = None;
@@ -475,6 +477,9 @@ impl Manager {
                             kiro_client_id: account.kiro_client_id.clone(),
                             kiro_client_secret: account.kiro_client_secret.clone(),
                             kiro_client_secret_expires_at: account.kiro_client_secret_expires_at,
+                            // A fresh login: the account may have moved API arms, so the
+                            // durable write drops what was learned (`merge_account`).
+                            kiro_api: None,
                             extra: serde_json::Map::new(),
                         };
                         Resolution::Updated {

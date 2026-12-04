@@ -11,5 +11,6 @@ pub(super) mod account_runtime;
 pub(super) mod add_account;
 pub(super) mod control_account;
 pub(super) mod disable_and_priority;
+mod kiro_api;
 mod token_persist;
 mod write_through;
