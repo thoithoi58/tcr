@@ -179,7 +179,11 @@ impl Tally {
         // others merely exhausted) fall through unchanged to the caller's exhaustion handling,
         // which can still recover on the accounts that were not refused.
         if !self.refused_403.is_empty() && self.refused_403.len() == self.upstream_responses {
-            return Some(credential_refused_response(provider, &self.refused_403));
+            return Some(credential_refused_response(
+                manager,
+                provider,
+                &self.refused_403,
+            ));
         }
         // A refused pool is an access problem, not a rate-limit retry. Keep that status
         // throughout the short revalidation hold, even near its end.

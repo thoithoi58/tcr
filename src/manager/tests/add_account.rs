@@ -802,3 +802,70 @@ fn kiro_live_add_and_reimport_carry_the_profile_into_the_runtime_row() {
 
     std::fs::remove_file(&path).ok();
 }
+
+/// A Kiro row's learned chat API (`kiroApi`) is written to its own row and survives a reload,
+/// and a re-import forgets it in memory and on disk: the new login may be on the other API arm.
+#[test]
+fn kiro_api_is_persisted_per_row_and_a_reimport_forgets_it() {
+    const ARN: &str = "arn:aws:codewhisperer:us-east-1:111111111111:profile/TESTPROFILE";
+    let kiro = |name: &str| Account {
+        provider: crate::base::provider::Provider::Kiro,
+        account_uuid: Some(ARN.to_string()),
+        kiro_profile_arn: Some(ARN.to_string()),
+        access_token: "kiro-access-1".to_string(),
+        ..account(name, 0)
+    };
+    let (manager, path) = build_manager_with_disk(
+        config_with(vec![kiro("kiro-ROFILE"), account("alice@example.com", 0)]),
+        "kiro-api-learned",
+    );
+    assert_eq!(manager.kiro_api(0), None);
+
+    manager.set_kiro_api(0, config::KiroApi::Legacy);
+    assert_eq!(manager.kiro_api(0), Some(config::KiroApi::Legacy));
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(on_disk["accounts"][0]["kiroApi"], "legacy");
+    assert!(
+        on_disk["accounts"][1].get("kiroApi").is_none(),
+        "only the Kiro row is touched"
+    );
+    let reloaded = config::load(&path).unwrap();
+    assert_eq!(reloaded.accounts[0].kiro_api, Some(config::KiroApi::Legacy));
+
+    assert_it_updates_the_first_row(
+        &manager,
+        Account {
+            access_token: "kiro-access-2".to_string(),
+            ..kiro("kiro-ROFILE")
+        },
+    );
+    assert_eq!(manager.kiro_api(0), None);
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(on_disk["accounts"][0].get("kiroApi").is_none());
+
+    std::fs::remove_file(&path).ok();
+}
+
+/// An unknown `kiroApi` value loads (as "not learned") rather than failing the whole config.
+#[test]
+fn an_unknown_kiro_api_value_loads_as_not_learned() {
+    let row: Account = serde_json::from_value(serde_json::json!({
+        "name": "kiro-ROFILE", "provider": "kiro", "accessToken": "at", "kiroApi": "someday"
+    }))
+    .unwrap();
+    assert_eq!(row.kiro_api.and_then(config::KiroApi::known), None);
+    let row: Account = serde_json::from_value(serde_json::json!({
+        "name": "kiro-ROFILE", "provider": "kiro", "accessToken": "at", "kiroApi": "responses"
+    }))
+    .unwrap();
+    assert_eq!(row.kiro_api, Some(config::KiroApi::Responses));
+    let unset = serde_json::to_value(Account::new(
+        "kiro-ROFILE",
+        crate::base::provider::Provider::Kiro,
+        "at",
+    ))
+    .unwrap();
+    assert!(unset.get("kiroApi").is_none());
+}

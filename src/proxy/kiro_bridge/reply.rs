@@ -133,7 +133,7 @@ fn split(b: &[u8], n: usize) -> Result<(&[u8], &[u8]), FrameError> {
         .ok_or(FrameError("truncated header"))
 }
 
-static NEXT_MESSAGE: AtomicU64 = AtomicU64::new(1);
+pub(super) static NEXT_MESSAGE: AtomicU64 = AtomicU64::new(1);
 
 /// Maps Kiro frames to the Anthropic SSE events they imply, one `Bytes` per complete event.
 pub(crate) struct SseTranslator {
@@ -151,7 +151,7 @@ pub(crate) struct SseTranslator {
     out_chars: u64,
 }
 
-fn sse(event: &str, data: &Value) -> Bytes {
+pub(super) fn sse(event: &str, data: &Value) -> Bytes {
     Bytes::from(format!("event: {event}\ndata: {data}\n\n"))
 }
 
@@ -349,29 +349,63 @@ impl SseTranslator {
 /// The gap between paced events: 15ms feels smooth without being sluggish.
 const PACE_GAP: Duration = Duration::from_millis(15);
 
-struct Upstream<S> {
-    up: Pin<Box<S>>,
+/// One upstream reply format's bytes-to-Anthropic-SSE conversion, as [`translate_with`] drives
+/// it: the legacy event-stream frames ([`LegacyReply`]) or the `CreateResponse` SSE
+/// ([`super::responses_reply::ResponsesTranslator`]).
+pub(crate) trait Translate {
+    /// The events a chunk completes, and whether the reply cannot continue (a broken stream).
+    fn push(&mut self, chunk: &[u8]) -> (Vec<Bytes>, bool);
+    /// The reply broke (`message` says how): one `error` event, and nothing after it.
+    fn fail(&mut self, message: &str) -> Vec<Bytes>;
+    /// The upstream closed: the closing events, or an `error` if the reply was cut short.
+    fn finish_eof(&mut self) -> Vec<Bytes>;
+}
+
+/// The legacy `GenerateAssistantResponse` reply: [`FrameDecoder`] then [`SseTranslator`].
+pub(crate) struct LegacyReply {
     dec: FrameDecoder,
     t: SseTranslator,
+}
+
+impl Translate for LegacyReply {
+    fn push(&mut self, chunk: &[u8]) -> (Vec<Bytes>, bool) {
+        match self.dec.push(chunk) {
+            Ok(frames) => {
+                let t = &mut self.t;
+                (frames.iter().flat_map(|f| t.on_frame(f)).collect(), false)
+            }
+            Err(e) => (self.t.fail(e.0), true),
+        }
+    }
+
+    fn fail(&mut self, message: &str) -> Vec<Bytes> {
+        self.t.fail(message)
+    }
+
+    fn finish_eof(&mut self) -> Vec<Bytes> {
+        self.t.finish_eof(self.dec.pending())
+    }
+}
+
+struct Upstream<S, T> {
+    up: Pin<Box<S>>,
+    t: T,
     queue: VecDeque<Bytes>,
     ended: bool,
     /// When the last event went out, if the stream is paced.
     last: Option<Instant>,
 }
 
-impl<S: Stream<Item = Result<Bytes, reqwest::Error>>> Upstream<S> {
+impl<S: Stream<Item = Result<Bytes, reqwest::Error>>, T: Translate> Upstream<S, T> {
     fn absorb(&mut self, item: Option<Result<Bytes, reqwest::Error>>) {
         match item {
-            Some(Ok(chunk)) => match self.dec.push(&chunk) {
-                Ok(frames) => {
-                    let t = &mut self.t;
-                    self.queue.extend(frames.iter().flat_map(|f| t.on_frame(f)));
-                }
-                Err(e) => {
+            Some(Ok(chunk)) => {
+                let (events, broken) = self.t.push(&chunk);
+                self.queue.extend(events);
+                if broken {
                     self.ended = true;
-                    self.queue.extend(self.t.fail(e.0));
                 }
-            },
+            }
             Some(Err(e)) => {
                 self.ended = true;
                 self.queue
@@ -379,7 +413,7 @@ impl<S: Stream<Item = Result<Bytes, reqwest::Error>>> Upstream<S> {
             }
             None => {
                 self.ended = true;
-                self.queue.extend(self.t.finish_eof(self.dec.pending()));
+                self.queue.extend(self.t.finish_eof());
             }
         }
     }
@@ -397,9 +431,28 @@ pub(crate) fn translate_stream<S>(
 where
     S: Stream<Item = Result<Bytes, reqwest::Error>>,
 {
+    translate_with(
+        upstream,
+        LegacyReply {
+            dec: FrameDecoder::new(),
+            t,
+        },
+        paced,
+    )
+}
+
+/// [`translate_stream`] for any reply format.
+pub(crate) fn translate_with<S, T>(
+    upstream: S,
+    t: T,
+    paced: bool,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>>
+where
+    S: Stream<Item = Result<Bytes, reqwest::Error>>,
+    T: Translate,
+{
     let init = Upstream {
         up: Box::pin(upstream),
-        dec: FrameDecoder::new(),
         t,
         queue: VecDeque::new(),
         ended: false,
@@ -502,6 +555,7 @@ pub(crate) fn anthropic_error_body(status: StatusCode, kiro_body: &[u8]) -> Byte
             ["message", "Message"]
                 .iter()
                 .find_map(|k| v[k].as_str().map(str::to_owned))
+                .or_else(|| v["error"]["message"].as_str().map(str::to_owned))
         })
         .unwrap_or_else(|| String::from_utf8_lossy(kiro_body).into_owned());
     Bytes::from(json!({"type":"error","error":{"type":kind,"message":message}}).to_string())

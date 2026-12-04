@@ -205,7 +205,7 @@ macro_rules! doc_outcome {
 }
 
 doc_outcome!(DocEdit, ControlWrite);
-doc_outcome!(refusable DisabledWrite, PlanWrite, GroupWrite);
+doc_outcome!(refusable DisabledWrite, PlanWrite, GroupWrite, KiroApiWrite);
 
 /// Read the raw document at `path`, apply `edit` to it, and rewrite the file
 /// atomically only when the outcome says the document changed. The frame of
@@ -432,6 +432,49 @@ fn merge_plan(
     } else {
         PlanWrite::Unchanged
     }
+}
+
+/// What a targeted [`save_kiro_api`] did to the on-disk document. Same arms as [`PlanWrite`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KiroApiWrite {
+    Updated,
+    Unchanged,
+    NoEntry,
+    Ambiguous,
+}
+
+impl std::fmt::Display for KiroApiWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Updated => "updated",
+            Self::Unchanged => "unchanged",
+            Self::NoEntry => "no matching entry on disk",
+            Self::Ambiguous => "more than one entry on disk carries this identity",
+        })
+    }
+}
+
+/// Persist ONLY `kiroApi` on the one account matching `target`, leaving every other key and
+/// every other account as it is: the running server's `Config` is a boot-time snapshot, so a
+/// whole-file save would revert the operator's live edits (see [`save_plan`]). Written once per
+/// account, the first time a served turn proves which Kiro chat API it answers.
+pub fn save_kiro_api(
+    path: &Path,
+    target: &Account,
+    api: super::KiroApi,
+) -> Result<KiroApiWrite, ConfigError> {
+    edit_document(path, |doc| {
+        let entry = match find_account_entry(doc, target) {
+            Ok(entry) => entry,
+            Err(refusal) => return Ok(refusal.into()),
+        };
+        let desired = Value::String(api.as_str().to_string());
+        if entry.get("kiroApi") == Some(&desired) {
+            return Ok(KiroApiWrite::Unchanged);
+        }
+        entry.insert("kiroApi".to_string(), desired);
+        Ok(KiroApiWrite::Updated)
+    })
 }
 
 /// What a targeted [`save_control_account`] did to the on-disk document. Same

@@ -266,6 +266,9 @@ fn merge_account(
                                 }
                             }
                         }
+                        // A fresh login may come with the account moved to the other chat API
+                        // arm, so the API learned from the old login is forgotten.
+                        entry.remove("kiroApi");
                     }
                     crate::base::provider::Provider::Codex => match &account.codex_home {
                         Some(folder) => {

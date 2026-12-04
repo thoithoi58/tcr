@@ -55,6 +55,11 @@ impl Config {
         });
     }
 
+    /// Set `kiroApi` on the one row `target` resolves to; a tie writes nothing.
+    pub fn set_kiro_api_by_identity(&mut self, target: &Account, api: super::KiroApi) {
+        self.update_identity_row(target, |account| account.kiro_api = Some(api));
+    }
+
     /// Stamp a rotated credential onto the one row `probe` resolves to, and say
     /// where it went. Resolved, never first-match: `same_identity` treats an
     /// unknown org as a match, so with the legacy two-org shape in the file a

@@ -3216,6 +3216,8 @@ async fn add_account_handler(State(manager): State<Arc<Manager>>, req: Request) 
         kiro_client_id: parsed.kiro_client_id,
         kiro_client_secret: parsed.kiro_client_secret,
         kiro_client_secret_expires_at: parsed.kiro_client_secret_expires_at,
+        // An add is a login: which chat API the account answers is learned afresh.
+        kiro_api: None,
         extra: serde_json::Map::new(),
     };
     // Captured before the move below: on an ambiguous match this is the ONLY
@@ -4852,6 +4854,29 @@ async fn handle_request(
         } else {
             None
         };
+        // Bridged: which Kiro chat API this attempt calls. `CreateResponse` unless the row has
+        // learned otherwise; an `AccessDeniedException` below flips it once, in this attempt.
+        let mut kiro_api = manager.kiro_api(idx).unwrap_or(config::KiroApi::Responses);
+        // An unpinned turn gets a conversation of its own, the same one for both APIs.
+        let bridge_conversation = bridge_model.as_ref().map(|_| {
+            kiro_bridge::request::conversation_id_for(
+                session_key
+                    .unwrap_or_else(|| getrandom::u64().unwrap_or_else(|_| crate::now_ms() as u64)),
+            )
+        });
+        let bridge_body = |api: config::KiroApi| {
+            let ((model, arn), conversation_id) =
+                bridge_model.as_ref().zip(bridge_conversation.as_deref())?;
+            let ctx = kiro_bridge::request::BridgeCtx {
+                conversation_id,
+                model_id: &model.id,
+                profile_arn: arn,
+            };
+            Some(match api {
+                config::KiroApi::Legacy => kiro_bridge::request::to_kiro_request(&body_bytes, &ctx),
+                _ => kiro_bridge::request::to_responses_request(&body_bytes, &ctx),
+            })
+        };
         // The upstream headers for THIS account, built once and handed to every route this
         // attempt can take (the exit lock below, the direct send, the blind carry), so the
         // three can never disagree about whose credential and whose identity travel together.
@@ -4863,19 +4888,10 @@ async fn handle_request(
         // saved before the two were split (`Manager::codex_account_id`).
         let upstream_headers = match provider {
             // Bridged: Kiro's own protocol headers and the pooled bearer, none of the client's.
-            Provider::Anthropic if bridged => kiro::build_kiro_upstream_headers(
-                &HeaderMap::from_iter([
-                    (
-                        CONTENT_TYPE,
-                        HeaderValue::from_static("application/x-amz-json-1.0"),
-                    ),
-                    (
-                        HeaderName::from_static("x-amz-target"),
-                        HeaderValue::from_static(crate::base::provider::KIRO_CHAT_TARGET),
-                    ),
-                    (ACCEPT, HeaderValue::from_static("*/*")),
-                ]),
+            Provider::Anthropic if bridged => kiro_bridge_headers(
+                kiro_api,
                 &token,
+                bridge_model.as_ref().map_or("", |(_, arn)| arn.as_str()),
             ),
             Provider::Anthropic => build_upstream_headers(&req_headers, &token),
             Provider::Codex => {
@@ -4898,16 +4914,8 @@ async fn handle_request(
         // unchanged. Codex: the identity is the header set above; the body is opaque (usually
         // zstd). Every no-change path forwards the buffered `Bytes` handle by O(1) refcount
         // clone; only a genuine differing-UUID rewrite allocates.
-        let upstream_body: Option<Bytes> = if let Some((model, arn)) = &bridge_model {
-            // An unpinned turn gets a conversation of its own.
-            let key = session_key
-                .unwrap_or_else(|| getrandom::u64().unwrap_or_else(|_| crate::now_ms() as u64));
-            let ctx = kiro_bridge::request::BridgeCtx {
-                conversation_id: &kiro_bridge::request::conversation_id_for(key),
-                model_id: &model.id,
-                profile_arn: arn,
-            };
-            match kiro_bridge::request::to_kiro_request(&body_bytes, &ctx) {
+        let mut upstream_body: Option<Bytes> = if let Some(converted) = bridge_body(kiro_api) {
+            match converted {
                 Ok(body) => Some(body),
                 Err(_) => {
                     return ClientError::new(
@@ -4995,8 +5003,9 @@ async fn handle_request(
         // the Anthropic upstream, whichever account served it.
         let url = match provider {
             Provider::Anthropic if bridged => format!(
-                "{}/",
-                manager.kiro_origin(idx, crate::base::provider::KIRO_CHAT_TARGET)
+                "{}{}",
+                manager.kiro_origin(idx, crate::base::provider::KIRO_CHAT_TARGET),
+                kiro_bridge_path(kiro_api)
             ),
             Provider::Anthropic | Provider::Codex => {
                 format!("{}{}", manager.upstream_for(provider), path_and_query)
@@ -5317,6 +5326,85 @@ async fn handle_request(
                     break 'attempt Step::Rotate;
                 }
             };
+            // Bridged: Kiro assigns each account ONE of its two chat APIs, and the other answers
+            // `AccessDeniedException` (`config::KiroApi`). Such a 403 is retried once, in this
+            // same attempt, on the other API; the account it served on is learned below, so only
+            // an account's first turn (or the first after Kiro moves it) pays the second call.
+            // Any other status, and a 403 that is not that refusal, goes on unchanged; a second
+            // refusal is the plain 403 below, and nothing is learned from it.
+            let resp = if bridged && resp.status() == StatusCode::FORBIDDEN {
+                let status = resp.status();
+                let refused_headers = resp.headers().clone();
+                let refused_body = tokio::time::timeout(
+                    Duration::from_secs(RATE_LIMIT_BODY_READ_SECS),
+                    read_capped_body(resp.bytes_stream(), MAX_BODY_BYTES),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+                let other = match kiro_api {
+                    config::KiroApi::Legacy => config::KiroApi::Responses,
+                    _ => config::KiroApi::Legacy,
+                };
+                let retry = kiro::is_access_denied(&refused_headers, &refused_body)
+                    .then(|| bridge_body(other))
+                    .flatten()
+                    .and_then(Result::ok);
+                let rebuilt = |headers: HeaderMap, body: Bytes| {
+                    let mut r = axum::http::Response::new(body);
+                    *r.status_mut() = status;
+                    *r.headers_mut() = headers;
+                    reqwest::Response::from(r)
+                };
+                if let Some(body) = retry {
+                    tracing::info!(
+                        account = account_name.as_deref().unwrap_or("?"),
+                        account_index = idx,
+                        refused_api = kiro_api.as_str(),
+                        retry_api = other.as_str(),
+                        "Kiro refused this chat API for the account; retrying once on the other"
+                    );
+                    let url = format!(
+                        "{}{}",
+                        manager.kiro_origin(idx, crate::base::provider::KIRO_CHAT_TARGET),
+                        kiro_bridge_path(other)
+                    );
+                    let arn = bridge_model.as_ref().map_or("", |(_, arn)| arn.as_str());
+                    match http
+                        .request(Method::POST, &url)
+                        .headers(kiro_bridge_headers(other, &token, arn))
+                        .body(body.clone())
+                        .send()
+                        .await
+                    {
+                        Ok(retried) => {
+                            kiro_api = other;
+                            upstream_body = Some(body);
+                            retried
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                account_index = idx,
+                                error = ?err,
+                                "the other Kiro chat API could not be reached; keeping the first refusal"
+                            );
+                            rebuilt(refused_headers, refused_body)
+                        }
+                    }
+                } else {
+                    rebuilt(refused_headers, refused_body)
+                }
+            } else {
+                resp
+            };
+            // A bridged 2xx proves which chat API the account answers: kept on the row, off the
+            // async workers (a config write), and only when it is news.
+            if bridged && resp.status().is_success() && manager.kiro_api(idx) != Some(kiro_api) {
+                let manager = Arc::clone(&manager);
+                let api = kiro_api;
+                tokio::task::spawn_blocking(move || manager.set_kiro_api(idx, api));
+            }
             // This attempt reached an upstream and got an HTTP status back, whatever it
             // was. That fact alone disproves "every account transport-failed".
             ladder.upstream_answered();
@@ -6095,14 +6183,26 @@ async fn handle_request(
             up_headers
         };
         let mut upstream_body = match &bridge_model {
-            Some((model, _)) if status.is_success() => {
-                futures::future::Either::Left(Box::pin(kiro_bridge::reply::translate_stream(
-                    resp.bytes_stream(),
-                    kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),
-                    // Unpaced: Claude Code draws whole terminal rows, so pacing only adds lag.
-                    false,
+            // Unpaced: Claude Code draws whole terminal rows, so pacing only adds lag.
+            Some((model, _)) if status.is_success() && kiro_api == config::KiroApi::Legacy => {
+                futures::future::Either::Left(futures::future::Either::Left(Box::pin(
+                    kiro_bridge::reply::translate_stream(
+                        resp.bytes_stream(),
+                        kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),
+                        false,
+                    ),
                 )))
             }
+            Some((model, _)) if status.is_success() => futures::future::Either::Left(
+                futures::future::Either::Right(Box::pin(kiro_bridge::reply::translate_with(
+                    resp.bytes_stream(),
+                    kiro_bridge::responses_reply::ResponsesTranslator::new(
+                        &model.id,
+                        model.max_input_tokens,
+                    ),
+                    false,
+                ))),
+            ),
             _ => futures::future::Either::Right(
                 resp.bytes_stream()
                     .map(|chunk| chunk.map_err(std::io::Error::other)),
@@ -6570,6 +6670,71 @@ async fn handle_request(
         strict_group,
         bound_to,
     )
+}
+
+/// The headers a bridged Claude turn sends Kiro on `api`: the pooled bearer and that API's own
+/// protocol headers, none of the client's. `CreateResponse`'s set is the one kiro-cli 3.8 sends
+/// (captured), with its user agent ([`KIRO_RESPONSES_USER_AGENT`]).
+fn kiro_bridge_headers(api: config::KiroApi, token: &str, profile_arn: &str) -> HeaderMap {
+    let mut headers = match api {
+        config::KiroApi::Legacy => HeaderMap::from_iter([
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/x-amz-json-1.0"),
+            ),
+            (
+                HeaderName::from_static("x-amz-target"),
+                HeaderValue::from_static(crate::base::provider::KIRO_CHAT_TARGET),
+            ),
+            (ACCEPT, HeaderValue::from_static("*/*")),
+        ]),
+        _ => HeaderMap::from_iter([
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (
+                USER_AGENT,
+                HeaderValue::from_static(KIRO_RESPONSES_USER_AGENT),
+            ),
+            (ACCEPT, HeaderValue::from_static("text/event-stream")),
+            (
+                HeaderName::from_static("x-amzn-kiro-origin"),
+                HeaderValue::from_static("KIRO_CLI"),
+            ),
+            (
+                HeaderName::from_static("x-amzn-codewhisperer-optout"),
+                HeaderValue::from_static("false"),
+            ),
+            (
+                HeaderName::from_static("x-amzn-kiro-fallback"),
+                HeaderValue::from_static("0;max=0"),
+            ),
+            (
+                HeaderName::from_static("x-amzn-kiro-attempt"),
+                HeaderValue::from_static("1;max=3"),
+            ),
+        ]),
+    };
+    if api != config::KiroApi::Legacy
+        && let Ok(arn) = HeaderValue::from_str(profile_arn)
+    {
+        headers.insert(HeaderName::from_static("x-amzn-kiro-profile"), arn);
+    }
+    kiro::build_kiro_upstream_headers(&headers, token)
+}
+
+/// The user agent a bridged `CreateResponse` call names. Kiro answers `/v1/responses` with
+/// `access_denied` for a client that does not name itself as a Kiro client: measured 2026-12-04
+/// against kiro-cli's own request, no user agent and `tcr/<version>` were refused, while
+/// `KiroCLI/3.8.2` alone, or `app/AmazonQ-For-CLI` alone, was served. This is kiro-cli's own
+/// string at that version, less its per-session `acp-client/...` suffix.
+const KIRO_RESPONSES_USER_AGENT: &str =
+    "KiroCLI/3.8.2 KAS/0.66.145 os/macos md/appVersion-3.8.2 app/AmazonQ-For-CLI";
+
+/// The path a bridged Claude turn posts to on Kiro's runtime host for `api`.
+const fn kiro_bridge_path(api: config::KiroApi) -> &'static str {
+    match api {
+        config::KiroApi::Legacy => "/",
+        _ => "/v1/responses",
+    }
 }
 
 /// The headers of a reply tcr writes for a bridged Claude turn: only its content type, never
@@ -9328,6 +9493,7 @@ fn offline_unavailable(provider: Provider, dns_failures: usize) -> Response {
 /// While every available Codex account remains refused, later requests keep receiving 403
 /// without retry guidance. Anthropic retains its exhaustion 429 and bounded soft wait.
 fn credential_refused_response(
+    manager: &Manager,
     provider: Provider,
     refused: &[(usize, Option<String>)],
 ) -> Response {
@@ -9343,6 +9509,31 @@ fn credential_refused_response(
         .iter()
         .map(|(idx, name)| format!("{} (index {idx})", name.as_deref().unwrap_or("<unnamed>")))
         .collect();
+    // A Claude turn every refusing row of which is a Kiro row. The bridge retries an
+    // `AccessDeniedException` on Kiro's other chat API, so a refusal that reaches here most
+    // likely says the account may not chat, not that its login is stale.
+    if provider == Provider::Anthropic
+        && refused
+            .iter()
+            .all(|(idx, _)| manager.provider(*idx) == Some(Provider::Kiro))
+    {
+        tracing::warn!(
+            refused_accounts = account_list.join(", "),
+            "returning 502 to client — every Kiro account tried refused chat; check its Kiro access before re-login"
+        );
+        return ClientError::new(
+            StatusCode::BAD_GATEWAY,
+            ErrorKind::Proxy,
+            format!(
+                "Kiro refused chat for: {}. An AccessDeniedException is retried on Kiro's \
+                 other chat API, so this is most likely the account's access rather than its \
+                 login. Check that `kiro-cli chat` works with this login and the account's Kiro \
+                 subscription; re-login only if the login itself changed.",
+                account_list.join(", ")
+            ),
+        )
+        .respond(provider);
+    }
     tracing::warn!(
         refused_accounts = account_list.join(", "),
         "returning 502 to client — every account tried was refused with a 403; \

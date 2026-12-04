@@ -32,8 +32,9 @@ pub use account_edit::{
 pub use color::{ColorSource, best_readable_apca, derive_group_color, validate_hex_color};
 pub(crate) use edit::{CODEX_SYNC_PENDING_KEY, save_codex_token_sync_pending};
 pub use edit::{
-    ControlWrite, DisabledWrite, DocEdit, Edit, GroupWrite, PlanWrite, RequestKeyWrite,
-    read_request_key, save_control_account, save_disabled, save_group_membership, save_plan,
+    ControlWrite, DisabledWrite, DocEdit, Edit, GroupWrite, KiroApiWrite, PlanWrite,
+    RequestKeyWrite, read_request_key, save_control_account, save_disabled, save_group_membership,
+    save_kiro_api, save_plan,
 };
 pub use file::save;
 pub(crate) use file::{Durability, read_document, write_atomic, write_atomic_with};
@@ -312,6 +313,41 @@ impl Default for ProxyConfig {
     }
 }
 
+/// The chat API a Kiro account is served by. Kiro assigns it per account (an experiment arm):
+/// kiro-cli 3.8 calls `CreateResponse` (`POST /v1/responses`, OpenAI-Responses style), and an
+/// account on that arm answers the older `GenerateAssistantResponse` (`POST /` with an
+/// `x-amz-target`) with `AccessDeniedException`. An account still on the old arm is the reverse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KiroApi {
+    /// `CreateResponse`, `POST /v1/responses`. The default for an account not yet learned.
+    Responses,
+    /// `GenerateAssistantResponse`, `POST /`.
+    Legacy,
+    /// A value this build does not know, kept loadable so a hand edit or a newer build's file
+    /// does not fail the whole config. Read as "not learned".
+    #[serde(other)]
+    Unknown,
+}
+
+impl KiroApi {
+    /// The learned API, or `None` for one this build cannot use.
+    pub const fn known(self) -> Option<Self> {
+        match self {
+            Self::Responses | Self::Legacy => Some(self),
+            Self::Unknown => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Responses => "responses",
+            Self::Legacy => "legacy",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// One rotatable upstream account.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -435,6 +471,11 @@ pub struct Account {
     /// Epoch milliseconds at which [`Self::kiro_client_secret`] expires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kiro_client_secret_expires_at: Option<i64>,
+    /// Which Kiro chat API this row's account answers, once tcr has learned it from a served
+    /// turn ([`KiroApi`]). Absent until then, and removed by every fresh login of the row, since
+    /// Kiro moves an account between the two APIs per experiment arm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_api: Option<KiroApi>,
     /// Any per-account keys we do not model (e.g. `models`, `upstream`, `sx`).
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -480,6 +521,7 @@ impl Account {
             kiro_client_id: None,
             kiro_client_secret: None,
             kiro_client_secret_expires_at: None,
+            kiro_api: None,
             extra: Map::new(),
         }
     }

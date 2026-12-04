@@ -96,6 +96,20 @@ pub(crate) fn refuses_moved_conversation(headers: &HeaderMap, body: &[u8]) -> bo
         .any(|kind| header.contains(kind) || contains(body, kind.as_bytes()))
 }
 
+/// Whether a 403 is Kiro's `AccessDeniedException`, by its `x-amzn-errortype` header or its body.
+/// On a bridged chat call it is what an account answers the chat API its experiment arm does not
+/// allow (`config::KiroApi`), so the bridge retries once on the other API.
+/// `/v1/responses` words the same refusal OpenAI-style, `{"error":{"code":"access_denied"}}`.
+pub(crate) fn is_access_denied(headers: &HeaderMap, body: &[u8]) -> bool {
+    const KIND: &str = "AccessDenied";
+    headers
+        .get("x-amzn-errortype")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|header| header.contains(KIND))
+        || contains(body, KIND.as_bytes())
+        || contains(body, br#""code":"access_denied""#)
+}
+
 /// Whether a 429 is about the model's capacity, not the account (`INSUFFICIENT_MODEL_CAPACITY`).
 pub(crate) fn is_model_capacity_429(body: &[u8]) -> bool {
     contains(body, b"INSUFFICIENT_MODEL_CAPACITY")

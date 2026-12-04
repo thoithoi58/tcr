@@ -371,6 +371,7 @@ pub fn probe(
         kiro_client_id: None,
         kiro_client_secret: None,
         kiro_client_secret_expires_at: None,
+        kiro_api: None,
         extra: serde_json::Map::new(),
     }
 }

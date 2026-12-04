@@ -94,6 +94,9 @@ fn bridge_fleet_with(
                 row.access_token = format!("kiro-access-{}", i + 1);
                 row.account_uuid = Some(SERVING_ARN.to_string());
                 row.kiro_profile_arn = Some(SERVING_ARN.to_string());
+                // These tests exercise the legacy `GenerateAssistantResponse` wire, so the rows
+                // start out knowing it; `kiro_bridge_api.rs` covers the `CreateResponse` default.
+                row.kiro_api = Some(config::KiroApi::Legacy);
             }
         }
         config.kiro_upstream = Some(kiro.url());
@@ -629,10 +632,17 @@ async fn exhausted_counts_bridging_kiro_accounts() {
     let stub = KiroStub::default();
     let kiro = stub.serve();
     // 2 Anthropic rows + 1 Kiro row, key on, big enough input limit to bridge.
-    let manager = bridge_fleet_with(&anthropic, &kiro, &[false, false, true], true, 200_000, |c| {
-        c.extra
-            .insert("revalidationServe".to_string(), serde_json::json!(false));
-    });
+    let manager = bridge_fleet_with(
+        &anthropic,
+        &kiro,
+        &[false, false, true],
+        true,
+        200_000,
+        |c| {
+            c.extra
+                .insert("revalidationServe".to_string(), serde_json::json!(false));
+        },
+    );
     // Hold all three out.
     manager.mark_rate_limited(0, 600);
     manager.mark_rate_limited(1, 600);

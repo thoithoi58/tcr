@@ -1,6 +1,12 @@
-//! Anthropic `/v1/messages` request to Kiro chat call. Pure JSON in, JSON out: the turn shapes
-//! mirror a captured kiro-cli request (`tests/fixtures/kiro/req_tool_result.json`). `envState`
-//! is omitted, and an empty user `content` stays empty because Kiro accepts it on tool-result turns.
+//! Anthropic `/v1/messages` request to Kiro chat call, for either of Kiro's two chat APIs. Pure
+//! JSON in, JSON out.
+//!
+//! [`to_kiro_request`] builds the legacy `GenerateAssistantResponse` body; its turn shapes mirror
+//! a captured kiro-cli request (`tests/fixtures/kiro/req_tool_result.json`). `envState` is
+//! omitted, and an empty user `content` stays empty because Kiro accepts it on tool-result turns.
+//!
+//! [`to_responses_request`] builds the `CreateResponse` (`POST /v1/responses`) body kiro-cli 3.8
+//! sends: OpenAI-Responses `input` items, with Kiro's `origin`, `profileArn` and `metadata` keys.
 
 use axum::body::Bytes;
 use serde_json::{Map, Value, json};
@@ -222,10 +228,150 @@ pub(crate) fn to_kiro_request(body: &[u8], ctx: &BridgeCtx<'_>) -> Result<Bytes,
     Ok(Bytes::from(out.to_string()))
 }
 
+/// The `metadata` mode kiro-cli 3.8 names on every `CreateResponse` turn.
+const AGENT_MODE: &str = "default-v2";
+
+fn responses_tools(tools: &Value) -> Vec<Value> {
+    let Some(tools) = tools.as_array() else {
+        return Vec::new();
+    };
+    tools
+        .iter()
+        .filter(|t| is_custom(t))
+        .map(|t| {
+            json!({
+                "type": "function",
+                "name": t["name"],
+                "description": t["description"].as_str().unwrap_or(""),
+                "parameters": if t["input_schema"].is_object() { t["input_schema"].clone() } else { json!({"type": "object"}) },
+            })
+        })
+        .collect()
+}
+
+/// The `input` items of one message, in order: text runs become a `{role, content}` item, a
+/// `tool_use` a `function_call` and a `tool_result` a `function_call_output`. Thinking blocks
+/// are dropped, as the legacy path drops them.
+fn responses_items(message: &Value, out: &mut Vec<Value>) {
+    let role = if message["role"].as_str() == Some("assistant") {
+        "assistant"
+    } else {
+        "user"
+    };
+    let mut text: Vec<String> = Vec::new();
+    let flush = |text: &mut Vec<String>, out: &mut Vec<Value>| {
+        if !text.is_empty() {
+            out.push(json!({ "role": role, "content": text.join("\n") }));
+            text.clear();
+        }
+    };
+    let blocks = match &message["content"] {
+        Value::String(s) => {
+            if !s.is_empty() {
+                out.push(json!({ "role": role, "content": s }));
+            }
+            return;
+        }
+        Value::Array(bs) => bs,
+        _ => return,
+    };
+    for b in blocks {
+        match b["type"].as_str() {
+            Some("text") => text.push(b["text"].as_str().unwrap_or("").to_string()),
+            Some("image") => text.push(OMITTED.to_string()),
+            Some("tool_use") if role == "assistant" => {
+                flush(&mut text, out);
+                let input = if b["input"].is_object() {
+                    b["input"].clone()
+                } else {
+                    json!({})
+                };
+                out.push(json!({
+                    "type": "function_call",
+                    "call_id": b["id"],
+                    "name": b["name"],
+                    "arguments": input.to_string(),
+                }));
+            }
+            Some("tool_result") if role == "user" => {
+                flush(&mut text, out);
+                out.push(json!({
+                    "type": "function_call_output",
+                    "call_id": b["tool_use_id"],
+                    "output": flatten_text(&b["content"]),
+                }));
+            }
+            _ => {}
+        }
+    }
+    flush(&mut text, out);
+}
+
+/// The `CreateResponse` body for `body`. The system prompt is folded into the first user item,
+/// as [`to_kiro_request`] folds it into the first user turn.
+pub(crate) fn to_responses_request(body: &[u8], ctx: &BridgeCtx<'_>) -> Result<Bytes, BridgeError> {
+    let req: Value = serde_json::from_slice(body).map_err(|_| BridgeError)?;
+    let messages = req["messages"].as_array().ok_or(BridgeError)?;
+    let mut input: Vec<Value> = Vec::new();
+    for m in messages {
+        responses_items(m, &mut input);
+    }
+    let system = flatten_text(&req["system"]);
+    if !system.is_empty() {
+        match input.first_mut() {
+            Some(first) if first["role"] == "user" => {
+                let rest = first["content"].as_str().unwrap_or("");
+                first["content"] = format!("{system}\n{rest}").into();
+            }
+            _ => input.insert(0, json!({ "role": "user", "content": system })),
+        }
+    }
+    let mut out = json!({
+        "model": ctx.model_id,
+        "input": input,
+        "stream": true,
+        "origin": "KIRO_CLI",
+        "profileArn": ctx.profile_arn,
+        "metadata": {
+            "kiro:agent_mode": AGENT_MODE,
+            "kiro:mode_identifier": AGENT_MODE,
+            "kiro:conversation_id": ctx.conversation_id,
+            "kiro:root_conversation_id": ctx.conversation_id,
+            "kiro:agent_continuation_id": uuid_from(&format!("{}:{}", ctx.conversation_id, messages.len())),
+        },
+    });
+    let tools = responses_tools(&req["tools"]);
+    if !tools.is_empty() {
+        out["tools"] = tools.into();
+    }
+    Ok(Bytes::from(out.to_string()))
+}
+
+/// [`request_shape`] for a `CreateResponse` body: each `input` item's kind and length.
+fn responses_shape(body: &Value) -> Value {
+    let len = |v: &Value| v.as_str().map_or(0, str::len);
+    let items = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    json!({
+        "api": "responses",
+        "model_id": body["model"],
+        "input": items(&body["input"]).iter().map(|i| match i["type"].as_str() {
+            Some("function_call") => json!({"type": "function_call", "arguments_len": len(&i["arguments"])}),
+            Some("function_call_output") => json!({"type": "function_call_output", "output_len": len(&i["output"])}),
+            _ => json!({"role": i["role"], "text_len": len(&i["content"])}),
+        }).collect::<Vec<_>>(),
+        "tools": items(&body["tools"]).iter().map(|t| json!({
+            "name": t["name"], "has_schema": t["parameters"].is_object(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// A content-free summary of a converted Kiro request, for the incident log: how many turns,
 /// what each holds and how long, never what. No prompt text, tool input or result text, profile
 /// ARN or conversation id; tool names are the client's own tool definitions.
 pub(crate) fn request_shape(kiro: &Value) -> Value {
+    if kiro["input"].is_array() {
+        return responses_shape(kiro);
+    }
     let len = |v: &Value| v.as_str().map_or(0, str::len);
     let items = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let user = |m: &Value| {
