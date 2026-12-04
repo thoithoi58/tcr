@@ -369,12 +369,9 @@ fn pieces(text: &str) -> impl Iterator<Item = &str> {
 /// Kiro replies over 50 tokens reached the client at once, against 39 of 793 Anthropic ones),
 /// which Claude Code draws as lumps. A paced stream cuts text into pieces this long and spaces
 /// its events out instead.
-const PIECE_CHARS: usize = 8;
-/// The most a paced stream waits between two events: Anthropic's own rhythm, about.
-const MAX_GAP: Duration = Duration::from_millis(25);
-/// The most a paced stream lets the client fall behind what has arrived: a backlog of N events
-/// is spaced `MAX_LAG / N` apart, so a burst of any size drains within it.
-const MAX_LAG: Duration = Duration::from_millis(500);
+const PIECE_CHARS: usize = 3;
+/// The gap between paced events: 15ms feels smooth without being sluggish.
+const PACE_GAP: Duration = Duration::from_millis(15);
 
 struct Upstream<S> {
     up: Pin<Box<S>>,
@@ -435,8 +432,8 @@ where
     stream::unfold(init, move |mut s| async move {
         loop {
             if paced && !s.queue.is_empty() {
-                // Whatever has already arrived joins the backlog first, so the gap is sized
-                // to all of it and the client never falls more than `MAX_LAG` behind.
+                // Absorb everything already read, without waiting: a wait here runs before every
+                // event, not once per burst.
                 while !s.ended {
                     match s.up.next().now_or_never() {
                         Some(item) => s.absorb(item),
@@ -445,11 +442,11 @@ where
                 }
             }
             if let Some(b) = s.queue.pop_front() {
+                if paced && s.last.is_some() {
+                    // Fixed 15ms gap between events — smooths Kiro's line-by-line delivery.
+                    tokio::time::sleep(PACE_GAP).await;
+                }
                 if paced {
-                    let backlog = u32::try_from(s.queue.len() + 1).unwrap_or(u32::MAX);
-                    if let Some(last) = s.last {
-                        tokio::time::sleep_until(last + MAX_GAP.min(MAX_LAG / backlog)).await;
-                    }
                     s.last = Some(Instant::now());
                 }
                 return Some((Ok(b), s));
