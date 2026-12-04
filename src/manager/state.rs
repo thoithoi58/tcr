@@ -117,6 +117,20 @@ impl Manager {
             .count()
     }
 
+    /// How many accounts could serve a request with this `ProviderAsk`: the provider's own
+    /// accounts plus any Kiro accounts that could bridge (when `ask.claude_on_kiro` is set).
+    /// Used for the "All N accounts exhausted" message so it names every account that was tried.
+    pub fn servable_account_count(&self, ask: &crate::base::provider::ProviderAsk<'_>) -> usize {
+        self.reload_groups_if_changed();
+        self.accounts
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|a| !a.removed)
+            .filter(|a| Self::serves(a, ask))
+            .count()
+    }
+
     /// The live locked slot, when the lock belongs to this request's provider.
     /// A lock never disables another provider's independent pool.
     pub(crate) fn locked_account_for(
