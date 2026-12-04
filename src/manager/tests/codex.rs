@@ -99,6 +99,68 @@ async fn a_relogin_of_a_deleted_codex_row_revives_it_with_its_folder_and_no_logi
     assert_eq!(entry["codexHome"], "/Users/example/.codex-b");
 }
 
+/// **A login that revives a deleted row takes the login's name.** `tcr remove` then
+/// `tcr login --name new` against a running proxy used to bring the row back under its OLD
+/// name, ignoring `--name` without a word (operator, 2026-12-03, renaming a Kiro account).
+/// The new name must hold in the running proxy, in the file, and through a later flush of
+/// the in-memory config, which keeps the deleted row's slot.
+///
+/// Watched red: without the rename on revive, the snapshot still lists the old name.
+#[tokio::test]
+async fn a_relogin_of_a_deleted_row_takes_the_logins_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(crate::base::paths::CONFIG_FILE);
+    let alice = account("alice@example.com", 0);
+    let bob = codex_account("bob@example.com", 1);
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&serde_json::json!({ "accounts": [alice.clone()] }))
+            .expect("serialize"),
+    )
+    .expect("write the file");
+    let manager = Manager::new(
+        config_with(vec![alice, bob.clone()]),
+        Arc::new(RejectsWith {
+            status: 400,
+            code: Some("refresh_token_reused"),
+        }),
+        Arc::new(NoProber),
+        Arc::new(NoWarmer),
+        Some(path.clone()),
+    );
+    manager.ensure_fresh_force(1).await;
+    assert!(
+        manager
+            .snapshot(OffsetDateTime::now_utc())
+            .accounts
+            .iter()
+            .all(|a| a.name != "bob@example.com"),
+        "the file lacks bob, so the reload took him out"
+    );
+
+    let relogin = Account {
+        name: "bob-renamed@example.com".to_string(),
+        access_token: "at-bob-fresh".to_string(),
+        ..bob
+    };
+    assert!(matches!(
+        manager.add_or_update_account(relogin),
+        AddAccountOutcome::Updated { idx: 1, .. }
+    ));
+
+    let names: Vec<_> = manager
+        .snapshot(OffsetDateTime::now_utc())
+        .accounts
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(names, ["alice@example.com", "bob-renamed@example.com"]);
+    manager.persist_now();
+    let file = std::fs::read_to_string(&path).expect("read");
+    assert!(file.contains("bob-renamed@example.com"), "{file}");
+    assert!(!file.contains("\"bob@example.com\""), "{file}");
+}
+
 /// **A Codex account is never asked the Anthropic profile endpoint for its plan.** That
 /// endpoint is the backfill's only source, so asking it for a Codex row hands an OpenAI
 /// bearer to the wrong provider; and since no plan ever comes back, the once-per-account

@@ -618,3 +618,30 @@ async fn kiro_only_fleet_refuses_what_it_cannot_bridge() {
     assert_eq!(stub.seen().len(), 0);
     assert_eq!(anthropic_hits.load(Ordering::SeqCst), 0);
 }
+
+/// An exhausted 429 for a Claude request counts Anthropic accounts AND any Kiro accounts that
+/// could have bridged it, so the message tells the operator how many accounts were actually tried.
+/// Without this, a fleet of 2 Claude + 1 Kiro (with `kiroServesClaude` on) would say
+/// "All 2 accounts exhausted" when all 3 were attempted.
+#[tokio::test]
+async fn exhausted_counts_bridging_kiro_accounts() {
+    let anthropic = spawn_scripted_upstream(vec![]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    // 2 Anthropic rows + 1 Kiro row, key on, big enough input limit to bridge.
+    let manager = bridge_fleet_with(&anthropic, &kiro, &[false, false, true], true, 200_000, |c| {
+        c.extra
+            .insert("revalidationServe".to_string(), serde_json::json!(false));
+    });
+    // Hold all three out.
+    manager.mark_rate_limited(0, 600);
+    manager.mark_rate_limited(1, 600);
+    manager.mark_rate_limited(2, 600);
+    let response = post(manager, "/v1/messages", &claude_body(false)).await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body = body_text(response).await;
+    assert!(
+        body.contains("All 3 accounts exhausted"),
+        "expected 3 (2 Anthropic + 1 bridging Kiro), got: {body}"
+    );
+}

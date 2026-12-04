@@ -4194,6 +4194,10 @@ async fn handle_request(
     // fleet-wide count: in a mixed fleet the other provider's accounts are never tried for
     // this request, so counting them would read a spent Anthropic rotation as unspent.
     let provider_account_count = manager.provider_account_count(provider);
+    // The accounts that the 429 message should name: every account that could serve this
+    // request, including Kiro accounts that could bridge (when `kiroServesClaude` is on and
+    // the request is a bridgeable `/v1/messages` turn). This is >= `provider_account_count`.
+    let servable_account_count = manager.servable_account_count(&provider_ask);
     // A Claude request on a fleet whose only rows are Kiro's, that no Kiro row can ever bridge
     // (`count_tokens`, another path, a server tool, a turn too large): a 400 rather than an
     // "All 0 accounts exhausted" 429 that Claude Code would retry. Key off never sets it.
@@ -4688,7 +4692,7 @@ async fn handle_request(
                 return exhausted_or_fallback(
                     &manager,
                     now,
-                    provider_account_count,
+                    servable_account_count,
                     request_is_fable,
                     provider,
                     strict_group,
@@ -4795,7 +4799,7 @@ async fn handle_request(
                     return exhausted_or_fallback(
                         &manager,
                         now,
-                        provider_account_count,
+                        servable_account_count,
                         request_is_fable,
                         provider,
                         strict_group,
@@ -6095,7 +6099,8 @@ async fn handle_request(
                 futures::future::Either::Left(Box::pin(kiro_bridge::reply::translate_stream(
                     resp.bytes_stream(),
                     kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),
-                    client_streams(&body_bytes),
+                    // Unpaced: Claude Code draws whole terminal rows, so pacing only adds lag.
+                    false,
                 )))
             }
             _ => futures::future::Either::Right(
@@ -6559,7 +6564,7 @@ async fn handle_request(
     exhausted_response(
         &manager,
         now,
-        provider_account_count,
+        servable_account_count,
         request_is_fable,
         provider,
         strict_group,

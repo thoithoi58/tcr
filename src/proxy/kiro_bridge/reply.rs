@@ -209,12 +209,10 @@ impl SseTranslator {
                         i
                     });
                     self.out_chars += text.chars().count() as u64;
-                    for piece in pieces(text) {
-                        out.push(sse(
-                            "content_block_delta",
-                            &json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":piece}}),
-                        ));
-                    }
+                    out.push(sse(
+                        "content_block_delta",
+                        &json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":text}}),
+                    ));
                 }
             }
             Some("toolUseEvent") => self.on_tool_use(&body, &mut out),
@@ -348,33 +346,8 @@ impl SseTranslator {
     }
 }
 
-/// `text` in pieces of at most `PIECE_CHARS` characters, cut on char boundaries.
-fn pieces(text: &str) -> impl Iterator<Item = &str> {
-    let mut rest = text;
-    std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        let cut = rest
-            .char_indices()
-            .nth(PIECE_CHARS)
-            .map_or(rest.len(), |(i, _)| i);
-        let (head, tail) = rest.split_at(cut);
-        rest = tail;
-        Some(head)
-    })
-}
-
-/// Kiro sends text in bursts, often a whole reply in one read (tcr logs, 2026-12-03: 5 of 9
-/// Kiro replies over 50 tokens reached the client at once, against 39 of 793 Anthropic ones),
-/// which Claude Code draws as lumps. A paced stream cuts text into pieces this long and spaces
-/// its events out instead.
-const PIECE_CHARS: usize = 8;
-/// The most a paced stream waits between two events: Anthropic's own rhythm, about.
-const MAX_GAP: Duration = Duration::from_millis(25);
-/// The most a paced stream lets the client fall behind what has arrived: a backlog of N events
-/// is spaced `MAX_LAG / N` apart, so a burst of any size drains within it.
-const MAX_LAG: Duration = Duration::from_millis(500);
+/// The gap between paced events: 15ms feels smooth without being sluggish.
+const PACE_GAP: Duration = Duration::from_millis(15);
 
 struct Upstream<S> {
     up: Pin<Box<S>>,
@@ -435,8 +408,8 @@ where
     stream::unfold(init, move |mut s| async move {
         loop {
             if paced && !s.queue.is_empty() {
-                // Whatever has already arrived joins the backlog first, so the gap is sized
-                // to all of it and the client never falls more than `MAX_LAG` behind.
+                // Absorb everything already read, without waiting: a wait here runs before every
+                // event, not once per burst.
                 while !s.ended {
                     match s.up.next().now_or_never() {
                         Some(item) => s.absorb(item),
@@ -445,11 +418,11 @@ where
                 }
             }
             if let Some(b) = s.queue.pop_front() {
+                if paced && s.last.is_some() {
+                    // Fixed 15ms gap between events — smooths Kiro's line-by-line delivery.
+                    tokio::time::sleep(PACE_GAP).await;
+                }
                 if paced {
-                    let backlog = u32::try_from(s.queue.len() + 1).unwrap_or(u32::MAX);
-                    if let Some(last) = s.last {
-                        tokio::time::sleep_until(last + MAX_GAP.min(MAX_LAG / backlog)).await;
-                    }
                     s.last = Some(Instant::now());
                 }
                 return Some((Ok(b), s));
