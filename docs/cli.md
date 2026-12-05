@@ -842,12 +842,10 @@ report success while the broken account stays broken. `--account` resolves
 `<name>` against the config with the same rule `tcr enable`/`tcr disable` use
 (exact, case-sensitive, no substrings). A re-login keeps the row's existing name rather
 than minting a new one — that name is what its pins, group labels and `controlAccount`
-key already point at. It also passes the resolved account's email as OAuth's `login_hint`,
-which pre-selects that address on a clean login page — this part is ergonomics only, not
-a guarantee: it is unverified whether the hint overrides a browser that is *already*
-signed in as someone else, which is exactly the case the default-browser flow produces.
-The hint is only ever sent when the resolved account's name is address-shaped; an
-account named e.g. `work` never produces `login_hint=work`.
+key already point at. The browser is not told which account to pick: the sign-in URL is
+Claude Code's own, parameter for parameter, with no `login_hint`, because claude.ai never
+approved the variant that differed from it. Sign the browser in to the right account
+before you start, or choose it on claude.ai's page.
 
 The correctness guarantee is a separate check, after the browser round trip and before
 anything is written. **An account UUID alone identifies the *person*, not the account**:

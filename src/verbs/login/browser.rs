@@ -4,9 +4,17 @@
 
 use super::*;
 
-/// Authorize endpoint.
-pub const AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
-/// OAuth scopes requested at login. Narrowed from six scopes to the three the token endpoint will grant a custom `expires_in`
+/// Authorize endpoint: the one Claude Code opens (`CLAUDE_AI_AUTHORIZE_URL`). claude.com/cai
+/// hops through `claude.ai/redirect/claude_com.v1.<id>/` before `claude.ai/oauth/authorize`; a
+/// sign-in started on claude.ai directly was never approved (2026-12-04/05, ~13 of 13 attempts,
+/// while Claude Code's 3 of 3 were — same browser and account, Firefox history).
+pub const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
+/// Scopes `tcr login` requests: Claude Code's own `/login` set, verbatim and in its order (2.1.337,
+/// read off the URL it opened). Matching it exactly is the point; see [`AUTHORIZE_URL`]. The cost is
+/// no custom `expires_in` (the endpoint refuses one for several of these), so a login gets the
+/// default lifetime and the proxy refreshes it, as it does an imported Claude Code login.
+pub const LOGIN_SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write org:desktop_config";
+/// OAuth scopes requested by `tcr mint`. Narrowed from six scopes to the three the token endpoint will grant a custom `expires_in`
 /// for. `org:create_api_key`, `user:sessions:claude_code` and
 /// `user:mcp_servers` are dropped: requesting any of them alongside a
 /// custom `expires_in` gets HTTP 400 `Custom expires_in not allowed for
@@ -31,54 +39,28 @@ pub(super) struct LoginFlow {
     pub(super) auth_url: String,
 }
 
-/// Build the authorize URL, PKCE challenge and CSRF state via the standard
-/// `oauth2` client. PKCE (S256), `state`, and standard params (`response_type`,
-/// `client_id`, `redirect_uri`, `scope`, `code_challenge*`) are all produced by
-/// the library; only Claude's non-standard `code=true` is added by hand.
-///
-/// `login_hint`, when present, is passed through to `claude.ai/oauth/authorize`
-/// so the login page pre-selects that address — **ergonomics only**, never the
-/// source of truth. Measured 2026-08-14 (σ3, N=1, clean incognito session): the
-/// endpoint honors it and pre-fills the exact address passed. Untested (σ1):
-/// whether it overrides an *already signed-in* browser session — precisely the
-/// case `open_browser` produces by handing the URL to the default browser.
-/// Because that case is unverified, the caller must never rely on the hint for
-/// correctness; the identity assertion after `fetch_profile` returns is what
-/// actually enforces the requested account, and depends on nothing external.
-pub(super) fn build_login_flow(
-    redirect_uri: &str,
-    login_hint: Option<&str>,
-) -> anyhow::Result<LoginFlow> {
-    let client = BasicClient::new(ClientId::new(CLIENT_ID.to_string()))
-        .set_auth_uri(AuthUrl::new(AUTHORIZE_URL.to_string()).context("invalid authorize URL")?)
-        .set_token_uri(TokenUrl::new(TOKEN_ENDPOINT.to_string()).context("invalid token URL")?)
-        .set_redirect_uri(
-            RedirectUrl::new(redirect_uri.to_string()).context("invalid redirect URI")?,
-        );
-
-    // oauth2 generates a random verifier and its S256 challenge together.
+/// Build the authorize URL, PKCE challenge and CSRF state. The query is written by hand, not by
+/// oauth2's `authorize_url`, so it is Claude Code's byte for byte: same params, same order, no
+/// `login_hint` (Claude Code sends none). See [`AUTHORIZE_URL`] for why exact parity matters.
+pub(super) fn build_login_flow(redirect_uri: &str) -> anyhow::Result<LoginFlow> {
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-
-    let mut request = client
-        // 32-byte state, NOT the crate-default `new_random()` (16 bytes / 22
-        // chars): Claude's authorize endpoint rejects the short state with
-        // "Invalid request format" once a logged-in session validates the
-        // request. 32 bytes (43 base64url chars) matches the working JS
-        // reference (`randomBytes(32).toString('base64url')`).
-        .authorize_url(|| CsrfToken::new_random_len(32))
-        .add_scope(Scope::new(OAUTH_SCOPES.to_string()))
-        .set_pkce_challenge(challenge)
-        // Claude's authorize endpoint requires this non-standard flag.
-        .add_extra_param("code", "true");
-    if let Some(email) = login_hint {
-        request = request.add_extra_param("login_hint", email);
-    }
-    let (auth_url, csrf) = request.url();
-
+    // 32-byte state, NOT the crate-default 16: Claude's authorize endpoint rejects the short one
+    // with "Invalid request format" (observed live 2026-07-17).
+    let state = CsrfToken::new_random_len(32);
+    let mut url = oauth2::url::Url::parse(AUTHORIZE_URL).context("invalid authorize URL")?;
+    url.query_pairs_mut()
+        .append_pair("code", "true")
+        .append_pair("client_id", CLIENT_ID)
+        .append_pair("response_type", "code")
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("scope", LOGIN_SCOPES)
+        .append_pair("code_challenge", challenge.as_str())
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("state", state.secret());
     Ok(LoginFlow {
         verifier: verifier.secret().clone(),
-        state: csrf.secret().clone(),
-        auth_url: auth_url.to_string(),
+        state: state.secret().clone(),
+        auth_url: url.to_string(),
     })
 }
 
@@ -274,7 +256,7 @@ async fn wait_for_code(
     }
 }
 
-/// Lifetime (seconds) requested for the access token minted at login, sent
+/// Lifetime (seconds) `tcr mint` requests for its token, sent
 /// as a client-supplied `expires_in` in the exchange body. The token endpoint
 /// is CLIENT-DRIVEN here, not server-fixed: measured against the live
 /// endpoint, the same request with no `expires_in` was granted `28800` (8h);
@@ -300,7 +282,6 @@ pub(super) fn exchange_request_body(
         "client_id": CLIENT_ID,
         "redirect_uri": redirect_uri,
         "code_verifier": verifier,
-        "expires_in": LOGIN_TOKEN_LIFETIME_SECS,
     })
 }
 
@@ -437,7 +418,6 @@ pub(super) struct Authorized {
 /// The two modes differ in exactly two places, both here: who opens the
 /// browser, and whether the progress is prose or JSON.
 pub(super) async fn authorize_and_wait(
-    hint: Option<&str>,
     ui: LoginUi,
     emit: &mut dyn FnMut(LoginEvent<'_>),
 ) -> anyhow::Result<Authorized> {
@@ -449,7 +429,7 @@ pub(super) async fn authorize_and_wait(
     let redirect_uri = format!("http://localhost:{callback_port}/callback");
 
     // PKCE + CSRF state + authorize URL, built by the oauth2 crate.
-    let flow = build_login_flow(&redirect_uri, hint)?;
+    let flow = build_login_flow(&redirect_uri)?;
     match ui {
         LoginUi::Terminal => {
             println!("Opening browser for authentication...");
@@ -495,35 +475,16 @@ pub async fn login(
         .await?
         .route;
 
-    // Resolve --account early, ONLY to compute the login_hint (ergonomics —
-    // see build_login_flow's doc-comment). Fail fast here on a typo'd or
-    // ambiguous name, and on a row this sign-in can never confirm (a Codex
-    // account, `refuse_a_non_claude_row`), rather than after a full browser
-    // round trip. The SAME resolution runs again below, against a freshly
-    // loaded config, where it is load-bearing rather than a convenience.
-    let hint = match account {
-        Some(query) => {
-            let probe_config = load_or_default(config_path)?;
-            let row = probe_config.resolve_account(query)?;
-            refuse_a_non_claude_row(row)?;
-            let email = crate::base::identity::email_of(&row.name);
-            // Only ever send something address-shaped: a non-email display
-            // name (e.g. an account named "work") produces `login_hint=work`
-            // otherwise — an unvalidated non-address value on an endpoint
-            // this crate already knows is picky about param shape (the
-            // 32-byte-state note above). Skipping it there costs nothing:
-            // the hint is ergonomics only (see this function's doc-comment),
-            // never the source of truth.
-            if looks_like_email(email) {
-                Some(email.to_string())
-            } else {
-                None
-            }
-        }
-        None => None,
-    };
+    // Resolve --account early: fail fast on a typo'd or ambiguous name, and on a row this sign-in
+    // can never confirm (a Codex account, `refuse_a_non_claude_row`), rather than after a full
+    // browser round trip. The SAME resolution runs again below, against a freshly loaded config,
+    // where it is load-bearing.
+    if let Some(query) = account {
+        let probe_config = load_or_default(config_path)?;
+        refuse_a_non_claude_row(probe_config.resolve_account(query)?)?;
+    }
 
-    let authorized = authorize_and_wait(hint.as_deref(), ui, &mut |event| ui.emit(event)).await?;
+    let authorized = authorize_and_wait(ui, &mut |event| ui.emit(event)).await?;
     let Authorized {
         flow,
         redirect_uri,
@@ -655,22 +616,5 @@ pub(super) fn unnamed_fallback(taken: &std::collections::HashSet<String>) -> Str
             return candidate;
         }
         n = n.saturating_add(1);
-    }
-}
-
-/// Whether `s` is plausibly an email address — no whitespace, and exactly one
-/// `@` with at least one character on each side. Deliberately not a full RFC
-/// 5322 validator: this only ever gates whether a value is safe to hand to
-/// `login_hint` (see `build_login_flow`'s doc-comment), where the failure mode
-/// of being too strict is "no pre-fill" and the failure mode of being too
-/// loose is an unvalidated string on an endpoint already known to reject
-/// malformed params outright.
-pub(super) fn looks_like_email(s: &str) -> bool {
-    if s.contains(char::is_whitespace) {
-        return false;
-    }
-    match s.split_once('@') {
-        Some((local, domain)) => !local.is_empty() && !domain.is_empty() && !domain.contains('@'),
-        None => false,
     }
 }
