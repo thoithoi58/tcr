@@ -7809,6 +7809,17 @@ struct ParsedUsage {
     /// of `output` its model spent reasoning, already counted inside `output`. Always 0 for
     /// an Anthropic turn, whose usage reports no such split.
     reasoning: u64,
+    /// A bridged Kiro turn's `kiro:credits`, in millionths, as the translator's usage carries
+    /// it ([`kiro_credits_micro`]). 0 for every other turn.
+    kiro_credits_micro: u64,
+}
+
+/// The `kiro_credits` a bridged turn's translated usage carries, in millionths; 0 when absent.
+fn kiro_credits_micro(usage: &Value) -> u64 {
+    usage
+        .get("kiro_credits")
+        .and_then(Value::as_f64)
+        .map_or(0, |credits| (credits * 1_000_000.0).round() as u64)
 }
 
 /// Extract the cache-read + cache-creation components of a `usage` object,
@@ -8037,6 +8048,7 @@ fn usage_from_value(value: &Value, provider: Provider) -> JsonParse {
             cache_creation,
             cache_creation_1h,
             reasoning: 0,
+            kiro_credits_micro: kiro_credits_micro(usage),
         },
         model,
     }
@@ -8073,6 +8085,7 @@ fn codex_parsed_usage(usage: &Value) -> ParsedUsage {
         reasoning: usage
             .get("output_tokens_details")
             .map_or(0, |d| get(d, "reasoning_tokens")),
+        kiro_credits_micro: 0,
     }
 }
 
@@ -8433,6 +8446,9 @@ where
                         .filter(|&n| n > 0)
                 {
                     parsed.input_total = input;
+                }
+                if bridged && let Some(usage) = usage {
+                    parsed.kiro_credits_micro = kiro_credits_micro(usage);
                 }
             }
             Some("message_stop") => {

@@ -102,6 +102,7 @@ fn snapshot_with_counters() -> StatsSnapshot {
             provider: None,
             unpriced_requests: 0,
             reasoning_tokens: 0,
+            kiro_credits: None,
         }],
         wire_sessions_summary: tcr_status_wire::SessionsSummary {
             calls: 2,

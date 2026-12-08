@@ -40,7 +40,9 @@ fn responses_text() -> String {
         ),
         ev(
             "response.completed",
-            serde_json::json!({"response":{"status":"completed","usage":{"kiro:context_usage_percentage":1.0}}}),
+            serde_json::json!({"response":{"status":"completed","usage":{
+                "kiro:credits":{"value":0.105,"unit":"credit","unit_plural":"credits"},
+                "kiro:context_usage_percentage":1.0}}}),
         ),
         "data: [DONE]\n\n".to_string(),
     ]
@@ -340,4 +342,51 @@ async fn a_responses_style_access_denied_also_falls_back() {
     assert_eq!(post(Arc::clone(&manager)).await.status(), StatusCode::OK);
     assert_eq!(stub.paths(), ["/v1/responses", "/"]);
     assert_eq!(learned(&manager).await, Some(KiroApi::Legacy));
+}
+
+/// A Claude turn served over `/v1/responses` lands on its wire session as a Kiro session: the
+/// credits Kiro reported, and no Anthropic dollar price for a token count Kiro never sent.
+#[tokio::test]
+async fn a_bridged_turn_books_kiro_credits_on_its_session() {
+    for stream in [false, true] {
+        let (anthropic, _) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+        let stub = ApiStub::default();
+        let kiro = stub.serve();
+        let manager = kiro_fleet(&anthropic, &kiro, Some(KiroApi::Responses));
+        let mut body: Value = serde_json::from_str(&claude_body()).unwrap();
+        body["stream"] = stream.into();
+        body["metadata"] = serde_json::json!({"user_id": r#"{"session_id":"sess-credits"}"#});
+        let response = drive_full(
+            Arc::clone(&manager),
+            Method::POST,
+            "/v1/messages",
+            Some(loopback_peer()),
+            &[
+                ("content-type", "application/json"),
+                ("anthropic-version", "2023-06-01"),
+            ],
+            &body.to_string(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        body_text(response).await;
+        let row = || {
+            manager
+                .snapshot(OffsetDateTime::now_utc())
+                .wire_sessions
+                .into_iter()
+                .find(|row| row.session_id == "sess-credits")
+        };
+        // Booked off the reply path, so it can land a moment after the client reads it.
+        for _ in 0..200 {
+            if row().is_some_and(|row| row.kiro_credits.is_some()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let row = row().expect("the session");
+        assert_eq!(row.provider.as_deref(), Some("kiro"), "stream={stream}");
+        assert_eq!(row.kiro_credits, Some(0.105), "stream={stream}");
+        assert_eq!(row.cost_usd, 0.0, "stream={stream}");
+    }
 }

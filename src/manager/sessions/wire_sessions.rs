@@ -192,6 +192,26 @@ impl Manager {
         self.mark_wire_sessions_dirty();
     }
 
+    /// Add a bridged Kiro turn's usage to its wire session, with the credits Kiro reported for
+    /// it in millionths.
+    pub fn record_kiro_wire_session_usage(
+        &self,
+        session_id: Option<&str>,
+        record: &crate::records::usage::UsageRecord,
+        credits_micro: u64,
+    ) {
+        let Some(session_id) = session_id else {
+            return;
+        };
+        let mut tracker = self
+            .wire_sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        tracker.record_kiro_usage(session_id, record, credits_micro);
+        drop(tracker);
+        self.mark_wire_sessions_dirty();
+    }
+
     /// The live wire-session table, projected onto [`tcr_status_wire::SessionRow`] — what
     /// [`Self::snapshot`] hangs onto [`crate::records::stats::StatsSnapshot::wire_sessions`].
     pub(in crate::manager) fn wire_sessions_snapshot(
@@ -207,7 +227,13 @@ impl Manager {
             .snapshot(now_ms)
             .into_iter()
             .map(|(session_id, s)| {
-                let (cost_usd, unpriced, priced) = Self::price_session(&self.usage, &s.by_model);
+                // Kiro bills credits; no Anthropic list price describes what it charged.
+                let (cost_usd, unpriced, priced) =
+                    if s.provider == crate::base::provider::Provider::Kiro {
+                        (0.0, s.requests, 0)
+                    } else {
+                        Self::price_session(&self.usage, &s.by_model)
+                    };
                 tcr_status_wire::SessionRow {
                     session_id,
                     account: s.account,
@@ -318,6 +344,8 @@ impl Manager {
                         }
                     },
                     reasoning_tokens: s.reasoning_tokens,
+                    kiro_credits: (s.provider == crate::base::provider::Provider::Kiro)
+                        .then(|| s.kiro_credits_micro as f64 / 1_000_000.0),
                 }
             })
             .collect()
@@ -1159,6 +1187,42 @@ mod tests {
             tcrbar_draws_dollars(&partial),
             "a partly priced session keeps its dollars"
         );
+    }
+
+    /// A Claude turn bridged to Kiro arrives as an Anthropic request, but Kiro bills credits and
+    /// reports no tokens, so its session must say "kiro", carry Kiro's own credits, and draw no
+    /// dollars. Before this, it was priced at Anthropic list rates off a token count synthesised
+    /// from Kiro's context percentage, all of it uncached: $34 for a session Kiro charged
+    /// a few credits for.
+    #[test]
+    fn a_bridged_kiro_session_reports_credits_not_dollars() {
+        let now = OffsetDateTime::now_utc();
+        let manager = Manager::from_runtimes(vec![]);
+        for credits_micro in [105_146, 29_580] {
+            manager.record_wire_session(
+                Some("sess-kiro"),
+                Some("kiro-test".to_string()),
+                Some("claude-opus-5-5".to_string()),
+                now,
+                &[],
+                &[],
+            );
+            manager.record_kiro_wire_session_usage(
+                Some("sess-kiro"),
+                &wire_usage(Some("claude-opus-5-5"), 90_000, 0, 0, 0, 300),
+                credits_micro,
+            );
+        }
+        let kiro = manager
+            .snapshot(now)
+            .wire_sessions
+            .into_iter()
+            .find(|row| row.session_id == "sess-kiro")
+            .expect("the session");
+        assert_eq!(kiro.provider.as_deref(), Some("kiro"));
+        assert_eq!(kiro.cost_usd, 0.0);
+        assert_eq!((kiro.requests, kiro.unpriced_requests), (2, 2));
+        assert_eq!(kiro.kiro_credits, Some(0.134_726));
     }
 
     /// The producer proof for the canonical Codex session: the row TcrBar's decoder and the

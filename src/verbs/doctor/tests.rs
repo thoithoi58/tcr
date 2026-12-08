@@ -167,6 +167,7 @@ fn session(req_per_minute: Vec<u16>) -> tcr_status_wire::SessionRow {
         provider: None,
         unpriced_requests: 0,
         reasoning_tokens: 0,
+        kiro_credits: None,
     }
 }
 

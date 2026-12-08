@@ -803,6 +803,11 @@ pub struct SessionRow {
     /// session.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub reasoning_tokens: u64,
+    /// The credits Kiro reported for a session it served (`kiro:credits`, summed per turn): its
+    /// one real cost figure, since Kiro sends no token counts. `None` on every other session,
+    /// and skipped then, so their bytes are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kiro_credits: Option<f64>,
 }
 
 /// One account's row on the `tcr status --json` wire.

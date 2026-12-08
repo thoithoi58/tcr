@@ -187,6 +187,18 @@ fn a_text_turn_becomes_one_text_block_ending_the_turn() {
     assert_eq!(delta["usage"]["input_tokens"], 5000);
 }
 
+/// Kiro sends no token counts, only `kiro:credits`: the one real cost figure, so it rides the
+/// closing delta for the proxy to record on the session.
+#[test]
+fn kiro_credits_reach_the_closing_delta() {
+    let events = parse(&run_chunked(text_turn().as_bytes(), usize::MAX));
+    let delta = events
+        .iter()
+        .find(|e| e["type"] == "message_delta")
+        .unwrap();
+    assert_eq!(delta["usage"]["kiro_credits"], 0.01);
+}
+
 #[test]
 fn a_tool_turn_becomes_a_tool_use_block_and_stops_for_the_tool() {
     let msg = sse_to_message(&run_chunked(tool_turn().as_bytes(), usize::MAX));

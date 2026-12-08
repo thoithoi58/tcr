@@ -165,7 +165,8 @@ impl ResponsesTranslator {
                 out.push(sse(
                     "message_delta",
                     &json!({"type":"message_delta","delta":{"stop_reason":stop,"stop_sequence":null},
-                        "usage":{"input_tokens":input,"output_tokens":output}}),
+                        "usage":{"input_tokens":input,"output_tokens":output,
+                            "kiro_credits":usage["kiro:credits"]["value"]}}),
                 ));
                 out.push(sse("message_stop", &json!({"type":"message_stop"})));
                 self.done = true;
