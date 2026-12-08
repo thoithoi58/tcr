@@ -71,4 +71,20 @@ final class KiroFleetSummaryTests: XCTestCase {
         XCTAssertEqual(fleet.unreadable, [])
         return fleet
     }
+
+    /// A session Kiro answered draws Kiro's credits: alone when nothing was priced, after the
+    /// dollars when Anthropic served its other turns. Before, the label read dollars only.
+    func testASessionKiroServedShowsItsCredits() throws {
+        let data = Data(
+            #"{"sessionId":"s","firstSeenMs":0,"lastSeenMs":0,"requests":2,"costUsd":1.5,"kiroCredits":0.055666}"#
+                .utf8)
+        let mixed = try JSONDecoder().decode(Session.self, from: data)
+        XCTAssertEqual(mixed.kiroCredits, 0.055666)
+        XCTAssertEqual(mixed.costLabel, "$1.50 · 0.06 credits")
+
+        let kiroOnly = Session(
+            sessionId: "k", firstSeenMs: 0, lastSeenMs: 0, requests: 2, costUsd: 0,
+            provider: .kiro, unpricedRequests: 2, kiroCredits: 0.13)
+        XCTAssertEqual(kiroOnly.costLabel, "0.13 credits")
+    }
 }

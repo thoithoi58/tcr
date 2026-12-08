@@ -975,6 +975,10 @@ impl ReqPerMinuteRing {
 /// Model this session has never been attributed a usage record under.
 const UNKNOWN_MODEL: &str = "unknown";
 
+/// Prefix of the `by_model` key a bridged Kiro turn is tallied under: no price starts with it,
+/// so Kiro's turns stay unpriced beside a session's Anthropic-served ones.
+const KIRO_MODEL_PREFIX: &str = "kiro:";
+
 const fn is_zero(value: &u64) -> bool {
     *value == 0
 }
@@ -1304,6 +1308,11 @@ impl WireSessionTracker {
     /// adjacent `u64`s, so a swapped `cache_5m` and `cache_1h` cannot compile.
     pub fn record_usage(&mut self, session_id: &str, record: &UsageRecord) {
         if let Some(entry) = self.sessions.get_mut(session_id) {
+            // An Anthropic-served turn after bridged ones: the session is priced again, its
+            // Kiro turns staying unpriced under their own `KIRO_MODEL_PREFIX` keys.
+            if entry.provider == crate::base::provider::Provider::Kiro {
+                entry.provider = crate::base::provider::Provider::Anthropic;
+            }
             Self::add_usage(entry, record);
             if record.cache_1h > 0 {
                 entry.cache_ttl_secs = Some(3600);
@@ -1313,8 +1322,10 @@ impl WireSessionTracker {
         }
     }
 
-    /// A Claude turn bridged to Kiro: the session becomes a Kiro session, so it is projected
-    /// with Kiro's credits and no dollar price, and its tally counts the request as unpriced.
+    /// A Claude turn bridged to Kiro: its credits add to the session, and its tokens are
+    /// tallied under `KIRO_MODEL_PREFIX` + model, a key no price matches, so the turn counts
+    /// as unpriced. The session is a Kiro session only while every turn so far was bridged;
+    /// one served by Anthropic keeps its dollar price ([`Self::record_usage`]).
     pub fn record_kiro_usage(
         &mut self,
         session_id: &str,
@@ -1322,9 +1333,20 @@ impl WireSessionTracker {
         credits_micro: u64,
     ) {
         if let Some(entry) = self.sessions.get_mut(session_id) {
-            entry.provider = crate::base::provider::Provider::Kiro;
+            if entry
+                .by_model
+                .keys()
+                .all(|m| m.starts_with(KIRO_MODEL_PREFIX))
+            {
+                entry.provider = crate::base::provider::Provider::Kiro;
+            }
             entry.kiro_credits_micro += credits_micro;
-            Self::add_usage(entry, record);
+            let model = record.model.as_deref().unwrap_or(UNKNOWN_MODEL);
+            let record = UsageRecord {
+                model: Some(format!("{KIRO_MODEL_PREFIX}{model}")),
+                ..record.clone()
+            };
+            Self::add_usage(entry, &record);
         }
     }
 
@@ -1346,6 +1368,15 @@ impl WireSessionTracker {
         tally.cache_read += record.cache_read;
         tally.output += record.output;
         match entry.provider {
+            // A bridged turn on a session Anthropic also served: still a request no price covers.
+            crate::base::provider::Provider::Anthropic
+                if record
+                    .model
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with(KIRO_MODEL_PREFIX)) =>
+            {
+                tally.requests += 1;
+            }
             crate::base::provider::Provider::Anthropic => {}
             crate::base::provider::Provider::Codex => {
                 tally.requests += 1;
