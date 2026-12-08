@@ -66,6 +66,7 @@ use crate::request_key::{ProxySecrets, key_matches};
 use crate::stores::bound_tokens::BoundTokenKind;
 
 mod client_error;
+mod debug_dump;
 mod kiro;
 mod kiro_bridge;
 mod ladder;
@@ -6182,12 +6183,35 @@ async fn handle_request(
         } else {
             up_headers
         };
-        let mut upstream_body = match &bridge_model {
+        // Local debug only (`debug_dump`): record the bridged turn's four bodies.
+        let dump = bridge_model
+            .as_ref()
+            .filter(|_| status.is_success())
+            .and_then(|_| debug_dump::dir_for(request_model.as_deref()))
+            .map(|dir| {
+                let prefix = debug_dump::turn_prefix();
+                debug_dump::write(&dir, &prefix, "1-client-request.json", &body_bytes);
+                if let Some(b) = &upstream_body {
+                    debug_dump::write(&dir, &prefix, "2-kiro-request.json", b);
+                }
+                tracing::info!(prefix = %prefix, kiro_api = kiro_api.as_str(), "debug dump: recording bridged turn");
+                (dir, prefix)
+            });
+        let resp_stream = match &dump {
+            Some((dir, prefix)) => futures::future::Either::Left(debug_dump::tee(
+                resp.bytes_stream(),
+                dir.clone(),
+                prefix.clone(),
+                "3-kiro-reply.bin",
+            )),
+            None => futures::future::Either::Right(resp.bytes_stream()),
+        };
+        let upstream_body = match &bridge_model {
             // Unpaced: Claude Code draws whole terminal rows, so pacing only adds lag.
             Some((model, _)) if status.is_success() && kiro_api == config::KiroApi::Legacy => {
                 futures::future::Either::Left(futures::future::Either::Left(Box::pin(
                     kiro_bridge::reply::translate_stream(
-                        resp.bytes_stream(),
+                        resp_stream,
                         kiro_bridge::reply::SseTranslator::new(&model.id, model.max_input_tokens),
                         false,
                     ),
@@ -6195,7 +6219,7 @@ async fn handle_request(
             }
             Some((model, _)) if status.is_success() => futures::future::Either::Left(
                 futures::future::Either::Right(Box::pin(kiro_bridge::reply::translate_with(
-                    resp.bytes_stream(),
+                    resp_stream,
                     kiro_bridge::responses_reply::ResponsesTranslator::new(
                         &model.id,
                         model.max_input_tokens,
@@ -6204,9 +6228,17 @@ async fn handle_request(
                 ))),
             ),
             _ => futures::future::Either::Right(
-                resp.bytes_stream()
-                    .map(|chunk| chunk.map_err(std::io::Error::other)),
+                resp_stream.map(|chunk| chunk.map_err(std::io::Error::other)),
             ),
+        };
+        let mut upstream_body = match dump {
+            Some((dir, prefix)) => futures::future::Either::Left(debug_dump::tee(
+                upstream_body,
+                dir,
+                prefix,
+                "4-client-reply.sse",
+            )),
+            None => futures::future::Either::Right(upstream_body),
         };
         let declared_stream = up_headers
             .get(CONTENT_TYPE)
