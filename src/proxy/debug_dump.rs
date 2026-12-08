@@ -1,17 +1,16 @@
 //! Local debug only — never merge. Every bridged (Kiro)
-//! turn whose model names `sonnet` is written to `TCR_DEBUG_DUMP_DIR`, else
+//! turn, any model, is written to `TCR_DEBUG_DUMP_DIR`, else
 //! `~/.cache/tcr/debug-dump`: the client's request, the Kiro
-//! request built from it, Kiro's raw reply bytes, and the Anthropic reply tcr sent back. Exists to
-//! find why auto mode's classifier calls come back 200 with zero output tokens. Bodies hold full
-//! transcripts; auth headers are never written.
+//! request built from it, Kiro's raw reply bytes, and the Anthropic reply tcr sent back.
 
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub(crate) fn dir_for(model: Option<&str>) -> Option<PathBuf> {
-    if !model.is_some_and(|m| m.contains("sonnet")) {
+pub(crate) fn dir() -> Option<PathBuf> {
+    // The suite drives bridged turns; it must never write into the user's real cache.
+    if cfg!(test) {
         return None;
     }
     // TcrBar starts tcr without the user's env, so this local build records by default.
@@ -31,13 +30,43 @@ pub(crate) fn turn_prefix() -> String {
     )
 }
 
-pub(crate) fn write(dir: &std::path::Path, prefix: &str, name: &str, body: &[u8]) {
-    use std::os::unix::fs::PermissionsExt;
-    // Transcripts: owner-only.
-    if std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+/// How long a recorded turn is kept.
+pub(crate) const KEEP: std::time::Duration = std::time::Duration::from_hours(3 * 24);
+
+/// Deletes files in `dir` last modified more than `keep` ago. Run once per recorded turn.
+pub(crate) fn prune(dir: &std::path::Path, keep: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > keep);
+        if old && e.file_type().is_ok_and(|t| t.is_file()) {
+            std::fs::remove_file(e.path()).ok();
+        }
     }
-    if let Err(e) = std::fs::write(dir.join(format!("{prefix}-{name}")), body) {
+}
+
+pub(crate) fn write(dir: &std::path::Path, prefix: &str, name: &str, body: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    // Transcripts: owner-only folder and files.
+    if std::fs::create_dir_all(dir).is_ok() {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).ok();
+    }
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(dir.join(format!("{prefix}-{name}")))
+        .and_then(|mut f| f.write_all(body));
+    if let Err(e) = written {
         tracing::warn!(error = %e, "debug dump: write failed");
     }
 }
@@ -97,12 +126,24 @@ mod tests {
         let out: Vec<_> = tee(src, dir.clone(), "p".into(), "x").collect().await;
         assert_eq!(out.len(), 2);
         assert_eq!(std::fs::read(dir.join("p-x")).unwrap(), b"abcd");
-        let _ = std::fs::remove_dir_all(dir);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
-    fn only_sonnet_models_are_dumped() {
-        assert!(dir_for(Some("claude-opus-5-5")).is_none());
-        assert!(dir_for(None).is_none());
+    fn prune_deletes_only_files_older_than_keep() {
+        let dir = std::env::temp_dir().join(format!("tcr-dump-prune-{}", turn_prefix()));
+        write(&dir, "p", "old", b"x");
+        write(&dir, "p", "new", b"y");
+        let week_ago = std::time::SystemTime::now() - KEEP - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("p-old"))
+            .unwrap()
+            .set_modified(week_ago)
+            .unwrap();
+        prune(&dir, KEEP);
+        assert!(!dir.join("p-old").exists());
+        assert!(dir.join("p-new").exists());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

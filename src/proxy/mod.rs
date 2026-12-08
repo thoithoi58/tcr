@@ -6187,14 +6187,15 @@ async fn handle_request(
         let dump = bridge_model
             .as_ref()
             .filter(|_| status.is_success())
-            .and_then(|_| debug_dump::dir_for(request_model.as_deref()))
+            .and_then(|_| debug_dump::dir())
             .map(|dir| {
+                debug_dump::prune(&dir, debug_dump::KEEP);
                 let prefix = debug_dump::turn_prefix();
                 debug_dump::write(&dir, &prefix, "1-client-request.json", &body_bytes);
                 if let Some(b) = &upstream_body {
                     debug_dump::write(&dir, &prefix, "2-kiro-request.json", b);
                 }
-                tracing::info!(prefix = %prefix, kiro_api = kiro_api.as_str(), "debug dump: recording bridged turn");
+                tracing::debug!(prefix = %prefix, kiro_api = kiro_api.as_str(), "debug dump: recording bridged turn");
                 (dir, prefix)
             });
         let resp_stream = match &dump {
