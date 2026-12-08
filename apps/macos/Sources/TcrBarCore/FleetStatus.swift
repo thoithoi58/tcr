@@ -1758,6 +1758,9 @@ public struct Session: Decodable, Equatable, Identifiable, Sendable {
     /// The reasoning tokens a Codex session's responses reported. 0 for a Claude
     /// session and from an older server, because the wire skips it at zero.
     public let reasoningTokens: Int
+    /// The credits Kiro reported for this session's turns a Kiro row answered —
+    /// `SessionRow::kiro_credits`. `nil` on a session Kiro never served and from an older server.
+    public let kiroCredits: Double?
 
     /// The dollars this session's priced requests cost: ``costUsd``, except `nil` for a
     /// Codex session none of whose requests could be priced (``unpricedRequests`` at least
@@ -1779,8 +1782,13 @@ public struct Session: Decodable, Equatable, Identifiable, Sendable {
 
     /// A partial session cost is a lower bound; a rounded zero with unpriced
     /// requests carries no dollar claim.
+    /// A session Kiro served adds its credits: alone when nothing was priced, after the
+    /// dollars when Anthropic served its other turns.
     public var costLabel: String? {
-        Self.formatCost(pricedCostUsd, isPartial: unpricedRequests > 0)
+        let dollars = Self.formatCost(pricedCostUsd, isPartial: unpricedRequests > 0)
+        guard let kiroCredits else { return dollars }
+        let credits = String(format: "%.2f credits", kiroCredits)
+        return dollars.map { "\($0) · \(credits)" } ?? credits
     }
 
     public static func formatCost(_ cost: Double?, isPartial: Bool) -> String? {
@@ -1811,7 +1819,8 @@ public struct Session: Decodable, Equatable, Identifiable, Sendable {
         cacheTtlSecs: Int? = nil,
         provider: Provider = .anthropic,
         unpricedRequests: Int = 0,
-        reasoningTokens: Int = 0
+        reasoningTokens: Int = 0,
+        kiroCredits: Double? = nil
     ) {
         self.sessionId = sessionId
         self.account = account
@@ -1829,12 +1838,13 @@ public struct Session: Decodable, Equatable, Identifiable, Sendable {
         self.provider = provider
         self.unpricedRequests = unpricedRequests
         self.reasoningTokens = reasoningTokens
+        self.kiroCredits = kiroCredits
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionId, account, model, firstSeenMs, lastSeenMs, requests, inputTokens,
             outputTokens, cacheReadTokens, tools, reqPerMinute, costUsd, cacheTtlSecs
-        case provider, unpricedRequests, reasoningTokens
+        case provider, unpricedRequests, reasoningTokens, kiroCredits
     }
 
     public init(from decoder: Decoder) throws {
@@ -1857,6 +1867,7 @@ public struct Session: Decodable, Equatable, Identifiable, Sendable {
         cacheTtlSecs = try c.decodeIfPresent(Int.self, forKey: .cacheTtlSecs)
         unpricedRequests = try c.decodeIfPresent(Int.self, forKey: .unpricedRequests) ?? 0
         reasoningTokens = try c.decodeIfPresent(Int.self, forKey: .reasoningTokens) ?? 0
+        kiroCredits = try c.decodeIfPresent(Double.self, forKey: .kiroCredits)
     }
 }
 

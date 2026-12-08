@@ -344,7 +344,9 @@ impl Manager {
                         }
                     },
                     reasoning_tokens: s.reasoning_tokens,
-                    kiro_credits: (s.provider == crate::base::provider::Provider::Kiro)
+                    // Any session a Kiro row answered, even if Anthropic served its other turns.
+                    kiro_credits: (s.provider == crate::base::provider::Provider::Kiro
+                        || s.kiro_credits_micro > 0)
                         .then(|| s.kiro_credits_micro as f64 / 1_000_000.0),
                 }
             })
@@ -1223,6 +1225,61 @@ mod tests {
         assert_eq!(kiro.cost_usd, 0.0);
         assert_eq!((kiro.requests, kiro.unpriced_requests), (2, 2));
         assert_eq!(kiro.kiro_credits, Some(0.134_726));
+    }
+
+    /// A session a Kiro row answered once and Anthropic served afterwards: before, the bridged
+    /// turn made the whole session Kiro for good, so every later Anthropic turn drew no dollars
+    /// and the row showed only the old turn's credits. The Anthropic turn must be priced, the
+    /// bridged one must not, and both must show.
+    #[test]
+    fn an_anthropic_turn_after_a_bridged_one_is_priced() {
+        let now = OffsetDateTime::now_utc();
+        let manager = Manager::from_runtimes(vec![]);
+        let request = || {
+            manager.record_wire_session(
+                Some("sess-mixed"),
+                Some("alice@example.com".to_string()),
+                Some("claude-opus-5-5".to_string()),
+                now,
+                &[],
+                &[],
+            );
+        };
+        request();
+        manager.record_kiro_wire_session_usage(
+            Some("sess-mixed"),
+            &wire_usage(Some("claude-opus-5-5"), 90_000, 0, 0, 0, 300),
+            55_666,
+        );
+        let row = |manager: &Manager| {
+            manager
+                .snapshot(now)
+                .wire_sessions
+                .into_iter()
+                .find(|row| row.session_id == "sess-mixed")
+                .expect("the session")
+        };
+        assert_eq!(row(&manager).provider.as_deref(), Some("kiro"));
+        request();
+        let anthropic = wire_usage(Some("claude-opus-5-5"), 1_000, 0, 0, 50_000, 200);
+        manager.record_wire_session_usage(Some("sess-mixed"), &anthropic);
+        let mixed = row(&manager);
+        let (alone, _, _) = Manager::price_session(
+            &manager.usage,
+            &HashMap::from([(
+                "claude-opus-5-5".to_string(),
+                crate::records::session_wire::ModelTokenTally {
+                    input: 1_000,
+                    cache_read: 50_000,
+                    output: 200,
+                    ..Default::default()
+                },
+            )]),
+        );
+        assert!(alone > 0.0);
+        assert_eq!(mixed.provider, None);
+        assert_eq!(mixed.cost_usd, alone);
+        assert_eq!(mixed.kiro_credits, Some(0.055_666));
     }
 
     /// The producer proof for the canonical Codex session: the row TcrBar's decoder and the
