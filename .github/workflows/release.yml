@@ -276,6 +276,13 @@ jobs:
           # Write and read notes from a file to avoid quoting breaking things
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
 
+          # Prepend GitHub's generated PR list since the previous release, grouped by commit type.
+          # If the API call fails, the release still ships with the install table alone.
+          if gh api "repos/${{ github.repository }}/releases/generate-notes" -f tag_name="${{ needs.plan.outputs.tag }}" --jq .body | scripts/group-release-notes.sh > $RUNNER_TEMP/changes.txt; then
+            { cat $RUNNER_TEMP/changes.txt; echo; cat $RUNNER_TEMP/notes.txt; } > $RUNNER_TEMP/combined.txt
+            mv $RUNNER_TEMP/combined.txt $RUNNER_TEMP/notes.txt
+          fi
+
           gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
   announce:

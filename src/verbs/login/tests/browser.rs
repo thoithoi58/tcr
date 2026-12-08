@@ -19,7 +19,7 @@ fn pkce_challenge_matches_rfc7636_vector() {
 fn login_flow_produces_verifier_and_state() {
     // The oauth2-built flow yields a non-empty verifier and CSRF state, and
     // an authorize URL rooted at Claude's endpoint.
-    let flow = build_login_flow("http://localhost:12345/callback", None).unwrap();
+    let flow = build_login_flow("http://localhost:12345/callback").unwrap();
     assert!(!flow.verifier.is_empty());
     assert!(!flow.state.is_empty());
     assert!(flow.auth_url.starts_with(AUTHORIZE_URL));
@@ -129,7 +129,7 @@ async fn machine_mode_emits_browser_then_waiting_and_completes_on_the_callback()
     let mut sink = |event: LoginEvent<'_>| {
         collected.lock().expect("sink mutex").push(event.line());
     };
-    let authorized = authorize_and_wait(None, LoginUi::Machine, &mut sink)
+    let authorized = authorize_and_wait(LoginUi::Machine, &mut sink)
         .await
         .expect("the fake callback must settle the login");
     browser.await.expect("fake browser task");
@@ -305,13 +305,12 @@ fn exchange_body_with_year_long_expires_in_yields_year_out_expiry() {
     );
 }
 
-/// The serialized exchange body must request the year-long lifetime as a
-/// client-supplied `expires_in`, mirroring `warm_request_spec`'s
-/// no-network assertion pattern in `src/clients/warmer.rs`.
+/// The exchange body is Claude Code's: no client-supplied `expires_in` (the endpoint refuses one
+/// for [`LOGIN_SCOPES`]).
 #[test]
-fn exchange_request_body_carries_year_long_expires_in() {
+fn exchange_request_body_matches_claude_code() {
     let body = exchange_request_body("a-code", "a-verifier", "a-state", "https://cb");
-    assert_eq!(body["expires_in"], LOGIN_TOKEN_LIFETIME_SECS);
+    assert!(body.get("expires_in").is_none(), "{body}");
     assert_eq!(body["grant_type"], "authorization_code");
     assert_eq!(body["code"], "a-code");
 }
@@ -378,44 +377,34 @@ fn resolve_callback_rejects_oauth_error() {
 // --- authorize URL ------------------------------------------------------
 
 #[test]
-fn authorize_url_carries_required_params() {
-    // The oauth2-built authorize URL must carry every required OAuth param
-    // plus Claude's non-standard `code=true`.
-    let url = build_login_flow("http://localhost:12345/callback", None)
+fn authorize_url_is_claude_codes_param_for_param() {
+    // Claude Code 2.1.337's `/login` URL, with only the per-attempt values (port, PKCE challenge,
+    // state) masked. Hardcoded, not built from the constants: a constant asserted against itself
+    // never catches drift.
+    let url = build_login_flow("http://localhost:51308/callback")
         .unwrap()
         .auth_url;
-    assert!(url.starts_with(AUTHORIZE_URL));
-    assert!(url.contains("code=true"));
-    assert!(url.contains(&format!("client_id={CLIENT_ID}")));
-    assert!(url.contains("response_type=code"));
-    assert!(url.contains("code_challenge="));
-    assert!(url.contains("code_challenge_method=S256"));
-    assert!(url.contains("state="));
-    // redirect_uri is percent-encoded by oauth2.
-    assert!(url.contains("redirect_uri=http%3A%2F%2Flocalhost%3A12345%2Fcallback"));
-    // No --account given: no login_hint at all (add-a-new-account path).
-    assert!(!url.contains("login_hint"));
-}
-
-#[test]
-fn authorize_url_carries_login_hint_when_given() {
-    let url = build_login_flow("http://localhost:12345/callback", Some("alice@example.com"))
-        .unwrap()
-        .auth_url;
-    assert!(url.contains("login_hint=alice%40example.com"));
-}
-
-// --- `login_hint` value validation --------------------------------------
-
-#[test]
-fn looks_like_email_accepts_and_rejects() {
-    assert!(looks_like_email("alice@example.com"));
-    assert!(!looks_like_email("work"), "a bare display name, no '@'");
-    assert!(!looks_like_email("personal-max"), "no '@'");
-    assert!(!looks_like_email("@example.com"), "empty local part");
-    assert!(!looks_like_email("alice@"), "empty domain");
-    assert!(!looks_like_email("alice @example.com"), "whitespace");
-    assert!(!looks_like_email("alice@b@c"), "two '@'s");
+    let masked = url
+        .split('&')
+        .map(|kv| match kv.split_once('=') {
+            Some(("code_challenge", _)) => "code_challenge=X".to_string(),
+            Some(("state", v)) => {
+                assert_eq!(v.len(), 43, "32-byte base64url state");
+                "state=X".to_string()
+            }
+            _ => kv.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    assert_eq!(
+        masked,
+        "https://claude.com/cai/oauth/authorize?code=true\
+         &client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code\
+         &redirect_uri=http%3A%2F%2Flocalhost%3A51308%2Fcallback\
+         &scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+user%3Asessions%3Aclaude_code\
+         +user%3Amcp_servers+user%3Afile_upload+user%3Aplugins+user%3Aprivacy_consents%3Awrite\
+         +org%3Adesktop_config&code_challenge=X&code_challenge_method=S256&state=X"
+    );
 }
 
 /// A login mints its own name, and never prompts on the happy path: the

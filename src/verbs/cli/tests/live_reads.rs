@@ -172,6 +172,7 @@ fn sessions_json_is_an_object_with_supported_and_rows() {
         provider: None,
         unpriced_requests: 0,
         reasoning_tokens: 0,
+        kiro_credits: None,
     };
     let rendered = render_sessions_json(true, std::slice::from_ref(&row), None, None);
     let value: serde_json::Value = serde_json::from_str(&rendered).expect("valid JSON");

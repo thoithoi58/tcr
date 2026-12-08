@@ -1046,6 +1046,10 @@ pub struct WireSession {
     /// reasoning, already counted inside it. Zero and omitted on Anthropic sessions.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub reasoning_tokens: u64,
+    /// A Kiro session's credits, in millionths, summed from each turn's `kiro:credits`. An
+    /// integer so the session stays `Eq`-free of floats and sums exactly.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kiro_credits_micro: u64,
     /// When a Codex session's latest usage was recorded: the stamp of the usage record its
     /// last finished turn produced, which lands when the stream ends, after `last_seen_ms`
     /// was set by the turn's response headers. `None` on every Anthropic session, and on a
@@ -1306,6 +1310,21 @@ impl WireSessionTracker {
             } else if record.cache_5m > 0 {
                 entry.cache_ttl_secs = Some(300);
             }
+        }
+    }
+
+    /// A Claude turn bridged to Kiro: the session becomes a Kiro session, so it is projected
+    /// with Kiro's credits and no dollar price, and its tally counts the request as unpriced.
+    pub fn record_kiro_usage(
+        &mut self,
+        session_id: &str,
+        record: &UsageRecord,
+        credits_micro: u64,
+    ) {
+        if let Some(entry) = self.sessions.get_mut(session_id) {
+            entry.provider = crate::base::provider::Provider::Kiro;
+            entry.kiro_credits_micro += credits_micro;
+            Self::add_usage(entry, record);
         }
     }
 

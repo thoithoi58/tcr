@@ -623,6 +623,7 @@ fn canonical_codex_sessions() -> Vec<tcr_status_wire::SessionRow> {
         provider: None,
         unpriced_requests: 0,
         reasoning_tokens: 0,
+        kiro_credits: None,
     };
     let codex = tcr_status_wire::SessionRow {
         session_id: "019a3c5e-0000-7000-8000-000000000002".to_string(),
@@ -673,6 +674,7 @@ fn canonical_codex_sessions() -> Vec<tcr_status_wire::SessionRow> {
         provider: Some("codex".to_string()),
         unpriced_requests: 7,
         reasoning_tokens: 1_200,
+        kiro_credits: None,
     };
     vec![claude, codex]
 }

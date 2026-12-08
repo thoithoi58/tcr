@@ -1140,6 +1140,7 @@ fn reference_usage_from_json(bytes: &[u8]) -> ParsedUsage {
         cache_creation,
         cache_creation_1h,
         reasoning: 0,
+        kiro_credits_micro: 0,
     }
 }
 
@@ -1531,6 +1532,7 @@ fn the_ttl_closure_is_not_called_when_the_response_cached_nothing() {
         cache_creation: 0,
         cache_creation_1h: None,
         reasoning: 0,
+        kiro_credits_micro: 0,
     };
     let record = usage_record(&nothing_cached, None, None, || {
         asked += 1;
@@ -1566,6 +1568,7 @@ fn the_request_body_is_not_reparsed_when_the_response_reported_its_split() {
         cache_creation: 900,
         cache_creation_1h: Some(400),
         reasoning: 0,
+        kiro_credits_micro: 0,
     };
     let record = usage_record(&parsed, Some("claude-opus-5".to_string()), None, || {
         panic!("the request body must not be parsed when the response reported its split")

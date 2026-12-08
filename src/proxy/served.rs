@@ -175,6 +175,9 @@ impl ServedTurn {
             Provider::Codex => manager.record_codex_wire_session_usage(session_id, &record),
             // Kiro wire sessions are wired in a later task.
             Provider::Kiro => {}
+            // A Claude turn a Kiro row answered: Kiro's credits, not an Anthropic price.
+            Provider::Anthropic if self.served_model.is_some() => manager
+                .record_kiro_wire_session_usage(session_id, &record, parsed.kiro_credits_micro),
             Provider::Anthropic => manager.record_wire_session_usage(session_id, &record),
         }
         manager.record_usage(self.idx, record);
