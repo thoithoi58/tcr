@@ -215,6 +215,7 @@ fn base(name: &str) -> AccountStatusRow {
         plan: None,
         org_uuid: None,
         org_name: None,
+        access: None,
     }
 }
 
