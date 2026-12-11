@@ -501,12 +501,20 @@ public struct MonthlyCredits: Equatable, Sendable, Decodable {
 }
 
 extension Account {
+    /// A Claude seat Anthropic meters by a monthly credit cap, known from its profile's
+    /// `seatTier` (measured `enterprise_usage_based`) without a usage read: a disabled account
+    /// is never read, and a restart forgets the last read's cap.
+    /// shortcut: matches the one measured tier name by suffix, widen when another is seen.
+    public var isCreditOnlySeat: Bool {
+        provider == .anthropic && seatTier?.hasSuffix("_usage_based") == true
+    }
+
     /// The one mute line a credit-only Claude seat's card draws in place of its rows, with its
     /// help; `nil` on every other card.
     public var monthlyCreditsLine: (text: String, help: String)? {
-        guard provider == .anthropic, let credits = monthlyCredits else { return nil }
+        guard provider == .anthropic, monthlyCredits != nil || isCreditOnlySeat else { return nil }
         return (
-            "Credits " + credits.lineText,
+            "Credits " + (monthlyCredits?.lineText ?? "not read yet"),
             "This seat has no 5-hour or weekly window: Anthropic meters it by a monthly credit "
                 + "cap. tcr stops routing to it near the cap, and when Anthropic says it is spent."
         )
@@ -2612,7 +2620,9 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     public var reportedWindows: [QuotaWindow] {
         guard let quotaWindows else {
             switch provider {
-            case .anthropic, .codex: return [.fiveHour, .sevenDay]
+            // A credit-only seat has no window to draw even before its first read.
+            case .anthropic: return isCreditOnlySeat ? [] : [.fiveHour, .sevenDay]
+            case .codex: return [.fiveHour, .sevenDay]
             // A Kiro login has one credit meter at most, so an unprobed one draws one row.
             case .kiro: return [.sevenDay]
             }
