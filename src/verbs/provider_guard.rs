@@ -130,13 +130,22 @@ pub fn reserve_few_claude_left(claude: usize) -> String {
     )
 }
 
-/// The refusal of `tcr run --group <group>` when no Claude account carries the group: every
-/// member is a Codex account, and a Claude session cannot be served by one.
-pub fn group_has_no_claude(group: &str) -> String {
-    format!(
-        "group '{group}' has no Claude account (its members are Codex accounts, which a Claude \
-         session cannot use) — nothing launched."
-    )
+/// The refusal of `tcr run --group <group>` when no account that can serve a Claude session
+/// carries the group: every member is a Codex account, or a Kiro account (`has_kiro`) while
+/// `kiroServesClaude` is off.
+pub fn group_has_no_claude(group: &str, has_kiro: bool) -> String {
+    if has_kiro {
+        format!(
+            "group '{group}' has no Claude account (its members are Kiro or Codex accounts, and a \
+             Kiro account serves a Claude session only with `kiroServesClaude` on) — nothing \
+             launched."
+        )
+    } else {
+        format!(
+            "group '{group}' has no Claude account (its members are Codex accounts, which a \
+             Claude session cannot use) — nothing launched."
+        )
+    }
 }
 
 /// What `tcr priority --first` or `--last` prints for a Codex row: the move stays inside
