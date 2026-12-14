@@ -627,15 +627,27 @@ fn validate_group(config: &Config, group: &str) -> anyhow::Result<()> {
     configured.dedup();
 
     if configured.contains(&group) {
-        // The session this launches is a Claude session, and only a Claude
-        // account can serve one: a group whose every member is a Codex account
-        // would route it nowhere. Only a fleet holding a Codex account can have
-        // such a group, since a label exists only while some account carries it.
+        // The session this launches is a Claude session: a Claude account serves
+        // one, and so does a Kiro account while `kiroServesClaude` is on (the
+        // proxy's `serves` bridges it). A group of only Codex accounts, or of Kiro
+        // accounts with the bridge off, would route it nowhere.
+        use tcr::base::provider::Provider;
+        let mut has_kiro = false;
         let has_claude = config
             .group_members(group)
-            .any(|account| account.provider == tcr::base::provider::Provider::Anthropic);
+            .any(|account| match account.provider {
+                Provider::Anthropic => true,
+                Provider::Kiro => {
+                    has_kiro = true;
+                    config.kiro_serves_claude
+                }
+                Provider::Codex => false,
+            });
         if !has_claude {
-            anyhow::bail!("{}", tcr::verbs::provider_guard::group_has_no_claude(group));
+            anyhow::bail!(
+                "{}",
+                tcr::verbs::provider_guard::group_has_no_claude(group, has_kiro)
+            );
         }
         return Ok(());
     }

@@ -330,7 +330,30 @@ fn run_group_refuses_a_codex_only_group_even_when_it_spills_to_the_pool() {
         validate_group(&config, "lab").expect_err("spilling does not give lab a Claude account");
     assert_eq!(
         err.to_string(),
-        tcr::verbs::provider_guard::group_has_no_claude("lab")
+        tcr::verbs::provider_guard::group_has_no_claude("lab", false)
+    );
+}
+
+/// A Kiro-only group launches while `kiroServesClaude` is on, since the proxy
+/// bridges a Claude request onto a Kiro row; with it off the refusal names Kiro
+/// and the key, never calling the Kiro account a Codex one.
+#[test]
+fn run_group_of_kiro_accounts_follows_kiro_serves_claude() {
+    let mut config = default_config();
+    config.accounts = vec![
+        account_with_groups("alice", Some(&["review"])),
+        config::Account {
+            provider: tcr::base::provider::Provider::Kiro,
+            ..account_with_groups("carol-kiro", Some(&["kiro"]))
+        },
+    ];
+    config.kiro_serves_claude = true;
+    assert!(validate_group(&config, "kiro").is_ok());
+    config.kiro_serves_claude = false;
+    let err = validate_group(&config, "kiro").expect_err("the bridge is off");
+    assert_eq!(
+        err.to_string(),
+        "group 'kiro' has no Claude account (its members are Kiro or Codex accounts, and a Kiro account serves a Claude session only with `kiroServesClaude` on) — nothing launched."
     );
 }
 
