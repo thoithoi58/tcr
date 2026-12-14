@@ -267,6 +267,13 @@ pub trait TokenRefresher: Send + Sync {
             ))
         })
     }
+
+    /// The login kiro-cli holds on this machine now, read fresh: where a Kiro row whose login
+    /// AWS refused finds the one a later `kiro-cli login` made. Blocking (it runs `sqlite3`).
+    /// The default reads nothing, so a test refresher never reads the real kiro-cli database.
+    fn kiro_cli_login(&self) -> Option<crate::clients::kiro_login::KiroLogin> {
+        None
+    }
 }
 
 /// The production refresher: a real HTTPS call to the OAuth endpoint of the
@@ -373,6 +380,12 @@ impl TokenRefresher for LiveRefresher {
             })?;
             kiro::refresh_access_token_at(&client, &material, &endpoint).await
         })
+    }
+
+    fn kiro_cli_login(&self) -> Option<crate::clients::kiro_login::KiroLogin> {
+        crate::clients::kiro_login::read_kiro_login(None)
+            .inspect_err(|e| tracing::debug!(error = %e, "no kiro-cli login to take over"))
+            .ok()
     }
 }
 

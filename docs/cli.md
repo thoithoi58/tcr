@@ -634,6 +634,9 @@ for a machine without `sqlite3`. The row is a Kiro account (`provider: kiro`) na
 profile ARN, so importing the same profile again updates that row in place. A logged-out
 kiro-cli, a missing database and a missing `sqlite3` each end in one line saying what to do,
 with nothing written. `tcr login --account <a Kiro account>` is refused and names this command.
+The import is needed once per profile: when the login later expires, a fresh `kiro-cli login`
+is picked up by the running proxy on its next refresh attempt
+([troubleshooting](troubleshooting.md#a-kiro-account-says-it-needs-sign-in)).
 
 Point kiro-cli at the proxy, and back:
 

@@ -78,7 +78,7 @@ pub async fn login_from_kiro(
         }
         wanted
     };
-    let row = kiro_account_row(resolved_name, login);
+    let row = login.into_account(resolved_name);
     let saved = finish_login_account(config_path, admitted.route, &config, row).await?;
     if matches!(ui, LoginUi::Machine) {
         ui.emit(LoginEvent::Saved { account: &saved });
@@ -91,23 +91,4 @@ fn kiro_login_name(arn: &str) -> String {
     let id = arn.rsplit('/').next().unwrap_or(arn);
     let start = id.char_indices().rev().nth(5).map_or(0, |(at, _)| at);
     format!("kiro-{}", &id[start..])
-}
-
-/// The config row a kiro-cli login becomes.
-fn kiro_account_row(name: String, login: crate::clients::kiro_login::KiroLogin) -> Account {
-    Account {
-        account_uuid: Some(login.profile_arn.clone()),
-        refresh_token: Some(login.refresh_token),
-        expires_at: Some(login.expires_at_ms),
-        kiro_profile_arn: Some(login.profile_arn),
-        kiro_region: Some(login.login_region),
-        kiro_client_id: Some(login.client_id),
-        kiro_client_secret: Some(login.client_secret),
-        kiro_client_secret_expires_at: Some(login.client_secret_expires_at_ms),
-        ..Account::new(
-            name,
-            crate::base::provider::Provider::Kiro,
-            login.access_token,
-        )
-    }
 }

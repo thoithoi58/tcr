@@ -28,6 +28,28 @@ pub struct KiroLogin {
     pub client_secret_expires_at_ms: i64,
 }
 
+impl KiroLogin {
+    /// The config row this login becomes, named `name`: identity (`accountUuid`) the profile
+    /// ARN, so the same profile always lands on the same row.
+    pub fn into_account(self, name: String) -> crate::base::config::Account {
+        crate::base::config::Account {
+            account_uuid: Some(self.profile_arn.clone()),
+            refresh_token: Some(self.refresh_token),
+            expires_at: Some(self.expires_at_ms),
+            kiro_profile_arn: Some(self.profile_arn),
+            kiro_region: Some(self.login_region),
+            kiro_client_id: Some(self.client_id),
+            kiro_client_secret: Some(self.client_secret),
+            kiro_client_secret_expires_at: Some(self.client_secret_expires_at_ms),
+            ..crate::base::config::Account::new(
+                name,
+                crate::base::provider::Provider::Kiro,
+                self.access_token,
+            )
+        }
+    }
+}
+
 /// Why the kiro-cli login could not be read. Each message is one line saying what to do.
 #[derive(Debug, thiserror::Error)]
 pub enum KiroLoginError {

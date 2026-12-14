@@ -19,8 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::clients::oauth::{OAuthError, Tokens};
 
 /// Why a Kiro row's login is dead (`AccountRuntime::login_error`), and what revives it.
-pub const SIGN_IN_EXPIRED: &str =
-    "Kiro sign-in expired — run kiro-cli login, then tcr login --from-kiro";
+pub const SIGN_IN_EXPIRED: &str = "Kiro sign-in expired — run kiro-cli login";
 
 /// What a Kiro refresh presents: the refresh token and the OIDC client kiro-cli registered.
 /// No `Debug`: it holds a client secret and a refresh token.
@@ -93,6 +92,28 @@ fn rejected_code(header: Option<&str>, body: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// The first error code an error response names (`error`, `__type`, `x-amzn-ErrorType`), bare
+/// of any namespace, and only when it looks like a code: a log line may carry it, the body may not.
+fn error_code(header: Option<&str>, body: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+    [
+        v.get("error").and_then(serde_json::Value::as_str),
+        v.get("__type").and_then(serde_json::Value::as_str),
+        header,
+    ]
+    .into_iter()
+    .flatten()
+    .map(|name| {
+        let name = name.rsplit('#').next().unwrap_or(name);
+        name.split(':').next().unwrap_or(name)
+    })
+    .find(|name| {
+        (1..=64).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
+    .map(str::to_string)
+}
+
 /// Refresh a Kiro access token at `endpoint` ([`token_endpoint`] of the login region in
 /// production). Bounded by `crate::clients::oauth::REFRESH_TIMEOUT`, as its Codex twin is.
 pub async fn refresh_access_token_at(
@@ -134,7 +155,12 @@ pub async fn refresh_access_token_at(
                 code,
             });
         }
-        return Err(OAuthError::Transient(format!("kiro refresh HTTP {status}")));
+        return Err(OAuthError::Transient(
+            match error_code(error_type.as_deref(), &body) {
+                Some(code) => format!("kiro refresh HTTP {status} ({code})"),
+                None => format!("kiro refresh HTTP {status}"),
+            },
+        ));
     }
     // The serde error's class only: its message would quote the body.
     let parsed: RefreshResponse = serde_json::from_slice(&body).map_err(|e| {
@@ -276,6 +302,36 @@ mod tests {
                 refresh_access_token_at(&client(), &material(), &endpoint).await,
                 Err(OAuthError::Transient(_))
             ));
+        }
+    }
+
+    /// A transient failure names the code AWS sent, so a log line says why the refresh failed;
+    /// a value that is not a bare code (it could quote a token) is never echoed.
+    #[tokio::test]
+    async fn kiro_refresh_transient_failure_names_the_aws_code() {
+        for (body, shown) in [
+            (
+                serde_json::json!({"error": "invalid_request"}),
+                Some("invalid_request"),
+            ),
+            (
+                serde_json::json!({"__type": "com.amazonaws.ssooidc#InvalidRequestException"}),
+                Some("InvalidRequestException"),
+            ),
+            (serde_json::json!({"error": "aoa token=SECRET.value"}), None),
+        ] {
+            let (endpoint, _seen) = stub(400, body);
+            let Err(OAuthError::Transient(msg)) =
+                refresh_access_token_at(&client(), &material(), &endpoint).await
+            else {
+                panic!("expected a transient failure");
+            };
+            if let Some(code) = shown {
+                assert!(msg.contains(code), "{msg:?} names {code}");
+            } else {
+                assert!(!msg.contains("SECRET"), "{msg:?} must not echo the body");
+                assert!(msg.ends_with("HTTP 400 Bad Request"), "{msg:?}");
+            }
         }
     }
 

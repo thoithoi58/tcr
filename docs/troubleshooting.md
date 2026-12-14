@@ -246,11 +246,23 @@ Kiro rows serve `kiro-cli`, which you point at the proxy with three settings
 settings to use kiro-cli directly again.
 
 **An expired login.** tcr refreshes a Kiro access token itself, against AWS SSO OIDC, with the
-client kiro-cli registered. When AWS rejects that refresh (`invalid_grant`, `expired_token`,
-`invalid_client` or a 401) the row goes to `LOGIN` and its `loginError` in `tcr status --json`
-reads `Kiro sign-in expired — run kiro-cli login, then tcr login --from-kiro`. Run those two
-commands. tcr has no sign-in of its own for Kiro, and `tcr login --account` refuses a Kiro row.
-tcr does not write a refreshed token back to kiro-cli's database, so the two logins can drift apart.
+client kiro-cli registered. A company (IAM Identity Center) login lasts only as long as its
+session, 8 hours unless the administrator set another length, and then every refresh fails. When
+AWS rejects that refresh (`invalid_grant`, `expired_token`, `invalid_client` or a 401) the row
+goes to `LOGIN` and its `loginError` in `tcr status --json` reads `Kiro sign-in expired — run
+kiro-cli login`. Any other failure is logged as `token refresh
+transient failure` with the code AWS named, such as `kiro refresh HTTP 400 Bad Request
+(invalid_request)`.
+
+Running `kiro-cli login` is enough on its own. After any failed refresh of a Kiro row, tcr
+reads kiro-cli's login again, and when it is for the same profile with a different refresh
+token, tcr takes it over: its tokens and its client go onto the row and into the config, and
+the log says `took over the newer kiro-cli login`. A dead row is retried from one minute after
+the rejection, backing off to 30 minutes, and a request that needs the row's token retries it
+too, so the pickup follows within that time. `tcr login --from-kiro` still works and does the
+same at once. tcr has no sign-in of its own for Kiro, and `tcr login --account` refuses a Kiro
+row. tcr does not write a refreshed token back to kiro-cli's database, so the two logins can
+drift apart until the next takeover.
 
 **No credit meter.** A company (IAM Identity Center) login may report no credit meter. The card
 says `No credit meter for this login`, and the account is served while it answers, with no
