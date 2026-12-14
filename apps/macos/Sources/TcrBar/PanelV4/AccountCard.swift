@@ -136,18 +136,23 @@ struct AccountCard<Actions: View>: View {
                     Spacer(minLength: 0)
                     V4Pill(text: waiting, role: .warn, help: exitWaitingPillHelp)
                 }
+                .padding(.trailing, headerActionsInset)
             }
             // What the account may use beyond its plan: the Cyber Verification Program and
             // the Mythos models. Its own line for the reason the waiting pill has one: the
             // header has no room for a third badge. Drawn only when there is something to
-            // say, so the fleet's ordinary cards keep their height.
+            // say, so the fleet's ordinary cards keep their height. A card with no meter
+            // draws its one line on the left of this row, so the pills add no row of their own.
             if !accessPills.isEmpty {
                 HStack(spacing: V4.pillGap) {
+                    if let line = noMeterLine { noMeterText(line) }
                     Spacer(minLength: 0)
                     ForEach(accessPills, id: \.text) { pill in
                         V4Pill(text: pill.text, role: pill.role, help: pill.help)
                     }
                 }
+                // End under the header's state pill, not under the actions beside it.
+                .padding(.trailing, headerActionsInset)
                 .accessibilityElement(children: .combine)
             }
             // One row per window in BOTH shapes, which is what the comment
@@ -194,17 +199,9 @@ struct AccountCard<Actions: View>: View {
                 // one line in its place says so, with its credits; a Kiro login with
                 // no credit meter draws its own line, and a credit-only Claude seat its
                 // monthly cap. `nil` on every other card.
-                if let line = CodexCardFacts.noWindowsLine(account) ?? KiroCardFacts.noMeter(account)
-                    ?? account.monthlyCreditsLine
-                {
-                    Text(line.text)
-                        .font(V4.font(V4.muteSize))
-                        .foregroundStyle(Tok.mute)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(minHeight: V4.lineHeight(V4.muteSize), alignment: .leading)
-                        .padding(.top, V4.quotaMarginTop)
-                        .help(line.help)
+                // Drawn on the access line instead when that line is drawn.
+                if let line = noMeterLine, accessPills.isEmpty {
+                    noMeterText(line).padding(.top, V4.quotaMarginTop)
                 }
             }
             .frame(
@@ -390,6 +387,29 @@ struct AccountCard<Actions: View>: View {
         return outer - 2 * V4.cardInsetH - V4.rowGap - block - V4.pillGap
             - NameRowFit.actionsWidth(
                 reservesRelogin: account.reservesReloginInNameRow, gap: V4.pillGap)
+    }
+
+    /// The one line a card with no usage meter draws in place of its rows, or `nil`.
+    private var noMeterLine: (text: String, help: String)? {
+        CodexCardFacts.noWindowsLine(account) ?? KiroCardFacts.noMeter(account)
+            ?? account.monthlyCreditsLine
+    }
+
+    private func noMeterText(_ line: (text: String, help: String)) -> some View {
+        Text(line.text)
+            .font(V4.font(V4.muteSize))
+            .foregroundStyle(Tok.mute)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(minHeight: V4.lineHeight(V4.muteSize), alignment: .leading)
+            .help(line.help)
+    }
+
+    /// The header's actions and the gap before them: what a line drawn under the
+    /// header's pills leaves at its trailing edge so it ends where they do.
+    private var headerActionsInset: CGFloat {
+        NameRowFit.actionsWidth(reservesRelogin: account.reservesReloginInNameRow, gap: V4.pillGap)
+            + V4.pillGap
     }
 
     /// Exactly the pills ``body`` draws in the header's trailing slot, in the

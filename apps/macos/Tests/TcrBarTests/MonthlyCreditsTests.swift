@@ -27,6 +27,14 @@ final class MonthlyCreditsTests: XCTestCase {
         XCTAssertNil(row.lineNoWindowsText)
     }
 
+    /// A disabled or just-restarted credit seat has no read cap yet; its profile still says what it is.
+    func testAnUnreadCreditSeatDrawsNoWindowRows() throws {
+        let seat = try claude(["seatTier": "enterprise_usage_based", "probeStatus": "never"])
+        XCTAssertNil(seat.monthlyCredits)
+        XCTAssertEqual(seat.cardRows, [], "an unread credit seat has no 5h or 7d window either")
+        XCTAssertEqual(seat.monthlyCreditsLine?.text, "Credits not read yet")
+    }
+
     func testANonDollarCapNamesItsCurrency() {
         let cap = MonthlyCredits(used: 5, limit: 100.5, currency: "EUR")
         XCTAssertEqual(cap.lineText, "5 EUR / 100.50 EUR this month")
