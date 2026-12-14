@@ -1032,6 +1032,13 @@ enum RenderStates {
                 if renderPeer(scene, appearance: appearance, into: directory) { written += 1 }
             }
         }
+        for scene in diskScenes where filter.admits(scene.name) {
+            matched += 1
+            for appearance in Appearance.allCases {
+                attempted += 1
+                if renderDisk(scene, appearance: appearance, into: directory) { written += 1 }
+            }
+        }
         // The same peers, with a Codex account in the fleet.
         for scene in mixedPeerScenes where filter.admits(scene.name) {
             matched += 1
@@ -3453,7 +3460,7 @@ enum RenderStates {
     /// every scene in this file, so a panel render and a sheet render cannot
     /// drift onto two different scales.
     @MainActor
-    private static func rasterise<V: View>(_ view: V, named name: String, into directory: URL)
+    static func rasterise<V: View>(_ view: V, named name: String, into directory: URL)
         -> Bool
     {
         let renderer = ImageRenderer(content: view)
@@ -4846,13 +4853,15 @@ enum RenderStates {
     private static var accessPillsJSON: String {
         let member: [String: Any] = [
             "access": [
-                "programs": [[
-                    "name": "Cyber Verification Program",
-                    "lines": [
-                        "Defense Access. SOC and incident response, malware analysis, and validating vulnerabilities.",
-                        "Doesn't apply to Fable 5.2.",
-                    ],
-                ]],
+                "programs": [
+                    [
+                        "name": "Cyber Verification Program",
+                        "lines": [
+                            "Defense Access. SOC and incident response, malware analysis, and validating vulnerabilities.",
+                            "Doesn't apply to Fable 5.2.",
+                        ],
+                    ]
+                ],
                 "models": ["claude-opus-5-5", "claude-mythos-5-2", "claude-mythos-5-1"],
             ]
         ]
