@@ -185,6 +185,50 @@ pub fn read_kiro_login(db: Option<&Path>) -> Result<KiroLogin, KiroLoginError> {
     parse_kiro_login(&serde_json::Value::Object(json))
 }
 
+/// How long `kiro-cli whoami` may take before the import names the row without it.
+const WHOAMI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The email `kiro-cli whoami` reports for `profile_arn`, or `None` when it reports none for
+/// that profile: kiro-cli missing, signed out, signed in to another profile, or slower than
+/// [`WHOAMI_TIMEOUT`]. kiro-cli's database holds no email, so whoami, which asks AWS, is the
+/// only source. Blocking.
+pub fn kiro_cli_email(profile_arn: &str) -> Option<String> {
+    use crate::base::log_err::LogErr as _;
+    use std::io::Read as _;
+    let mut child = std::process::Command::new("kiro-cli")
+        .arg("whoami")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + WHOAMI_TIMEOUT;
+    while child.try_wait().ok()?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            child.kill().log_debug("killing a slow kiro-cli whoami");
+            child.wait().log_debug("reaping a slow kiro-cli whoami");
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    parse_whoami_email(&out, profile_arn)
+}
+
+/// The `Email:` line of `kiro-cli whoami`'s output, only when that output also names
+/// `profile_arn` on a line of its own, and only when it looks like an email.
+pub fn parse_whoami_email(out: &str, profile_arn: &str) -> Option<String> {
+    if !out.lines().any(|line| line.trim() == profile_arn) {
+        return None;
+    }
+    out.lines()
+        .find_map(|line| line.trim().strip_prefix("Email:"))
+        .map(str::trim)
+        .filter(|email| email.contains('@') && !email.contains(char::is_whitespace))
+        .map(str::to_string)
+}
+
 /// Where kiro-cli keeps its database: `~/Library/Application Support/kiro-cli/data.sqlite3` on
 /// macOS, `~/.local/share/kiro-cli/data.sqlite3` elsewhere.
 pub fn default_db_path() -> PathBuf {

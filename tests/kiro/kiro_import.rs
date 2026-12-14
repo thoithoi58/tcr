@@ -232,3 +232,156 @@ fn from_kiro_reads_the_kiro_cli_database() {
     assert_eq!(accounts[0]["kiroProfileArn"], ARN);
     assert_eq!(accounts[0]["accessToken"], "kiro-access-1");
 }
+
+/// A `PATH` dir holding a fake `kiro-cli` whose `whoami` prints `reply` and exits `code`.
+fn fake_kiro_cli(home: &Path, reply: &str, code: i32) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bin = home.join("fake-bin");
+    std::fs::create_dir_all(&bin).expect("creating the fake PATH dir");
+    let script = bin.join("kiro-cli");
+    std::fs::write(
+        &script,
+        // `printf` is a builtin: `PATH` is only this dir, so `cat` would not be found.
+        format!("#!/bin/sh\nprintf '%s\\n' '{reply}'\nexit {code}\n"),
+    )
+    .expect("writing the fake kiro-cli");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+        .expect("making the fake kiro-cli executable");
+    bin
+}
+
+/// What `kiro-cli whoami` prints for a company login on `arn`.
+fn whoami(email: &str, arn: &str) -> String {
+    format!(
+        "Logged in with IAM Identity Center (https://example.awsapps.com/start)\n\
+         Email: {email}\n\nProfile:\nQDevProfile-us-east-1\n{arn}"
+    )
+}
+
+/// `tcr login --from-kiro` with `bin` as the whole `PATH`.
+fn login_from_kiro_on_path(
+    home: &Path,
+    config: &Path,
+    auth: &Path,
+    bin: &Path,
+    extra: &[&str],
+) -> Output {
+    crate::tcr_env::tcr(home)
+        .env("PATH", bin)
+        .env("TCR_KIRO_AUTH", auth)
+        .args(["login", "--from-kiro", "--config"])
+        .arg(config)
+        .args(extra)
+        .output()
+        .expect("spawning the built tcr binary")
+}
+
+fn assert_ok(out: &Output) {
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// **A new Kiro account is named after the email `kiro-cli whoami` reports**, the way a Claude
+/// account is, and `--name` still wins over it.
+#[test]
+fn from_kiro_names_a_new_row_after_its_email() {
+    for (extra, expected) in [
+        (&[][..], "alice@example.com"),
+        (&["--name", "work-kiro"][..], "work-kiro"),
+    ] {
+        let (home, config) = scratch_home("[]");
+        let auth = write_auth(
+            home.path(),
+            &kiro_auth_json("kiro-access-1", "kiro-refresh-1"),
+        );
+        let bin = fake_kiro_cli(home.path(), &whoami("alice@example.com", ARN), 0);
+
+        assert_ok(&login_from_kiro_on_path(
+            home.path(),
+            &config,
+            &auth,
+            &bin,
+            extra,
+        ));
+
+        let accounts = accounts_of(&config);
+        assert_eq!(accounts.len(), 1, "{accounts:?}");
+        assert_eq!(accounts[0]["name"], expected);
+    }
+}
+
+/// **No usable email keeps the profile-id name**: kiro-cli signed out, or signed in to
+/// another profile than the one being imported. The import itself never fails over it.
+#[test]
+fn from_kiro_without_an_email_for_this_profile_keeps_the_profile_name() {
+    let other = "arn:aws:codewhisperer:us-east-1:222222222222:profile/OTHERPROFILE";
+    for (reply, code) in [
+        ("Not logged in".to_string(), 1),
+        (whoami("bob@example.com", other), 0),
+    ] {
+        let (home, config) = scratch_home("[]");
+        let auth = write_auth(
+            home.path(),
+            &kiro_auth_json("kiro-access-1", "kiro-refresh-1"),
+        );
+        let bin = fake_kiro_cli(home.path(), &reply, code);
+
+        assert_ok(&login_from_kiro_on_path(
+            home.path(),
+            &config,
+            &auth,
+            &bin,
+            &[],
+        ));
+
+        assert_eq!(accounts_of(&config)[0]["name"], "kiro-ROFILE", "{reply}");
+    }
+}
+
+/// **A re-import renames a row still carrying its made-up `kiro-…` name to the email**,
+/// keeping its groups, and says the running proxy shows it after a restart. A name the
+/// operator chose is never changed.
+#[test]
+fn from_kiro_reimport_renames_only_an_auto_named_row() {
+    for (old, expected) in [("kiro-ROFILE", "alice@example.com"), ("my-kiro", "my-kiro")] {
+        let (home, config) = scratch_home("[]");
+        let auth = write_auth(
+            home.path(),
+            &kiro_auth_json("kiro-access-1", "kiro-refresh-1"),
+        );
+        assert_ok(&login_from_kiro(
+            home.path(),
+            &config,
+            Some(&auth),
+            &["--name", old],
+        ));
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).expect("config")).expect("json");
+        doc["accounts"][0]["groups"] = serde_json::json!(["work"]);
+        std::fs::write(&config, doc.to_string()).expect("writing the config");
+        let auth = write_auth(
+            home.path(),
+            &kiro_auth_json("kiro-access-2", "kiro-refresh-2"),
+        );
+        let bin = fake_kiro_cli(home.path(), &whoami("alice@example.com", ARN), 0);
+
+        let out = login_from_kiro_on_path(home.path(), &config, &auth, &bin, &[]);
+        assert_ok(&out);
+
+        let accounts = accounts_of(&config);
+        assert_eq!(accounts.len(), 1, "{accounts:?}");
+        assert_eq!(accounts[0]["name"], expected);
+        assert_eq!(accounts[0]["groups"], serde_json::json!(["work"]));
+        assert_eq!(accounts[0]["accessToken"], "kiro-access-2");
+        let said = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            said.contains("Renamed"),
+            old != expected,
+            "{old}: the rename is reported, and only when it happens: {said}"
+        );
+    }
+}

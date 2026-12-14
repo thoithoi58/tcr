@@ -630,8 +630,12 @@ tcr reads kiro-cli's login with the system `sqlite3`, read-only, from
 elsewhere), or from the file `--kiro-db` names. The environment variable `TCR_KIRO_AUTH` names a JSON file
 of the same shape (`{"token": {…}, "registration": {…}, "profile": {"arn": …}}`) to read instead,
 for a machine without `sqlite3`. The row is a Kiro account (`provider: kiro`) named
-`kiro-<last 6 characters of the profile id>` unless `--name` says otherwise; its identity is the
-profile ARN, so importing the same profile again updates that row in place. A logged-out
+after the email `kiro-cli whoami` reports for that profile, unless `--name` says otherwise. When
+whoami reports no email for it (kiro-cli signed out or on another profile, or slower than 10
+seconds), or another account already has that name, the row is named `kiro-<last 6 characters
+of the profile id>`. Its identity is the profile ARN, so importing the same profile again updates
+that row in place, and renames it to the email when it still has the `kiro-…` name the import
+made up; a name you chose is kept. A running proxy shows a rename after its next restart. A logged-out
 kiro-cli, a missing database and a missing `sqlite3` each end in one line saying what to do,
 with nothing written. `tcr login --account <a Kiro account>` is refused and names this command.
 The import is needed once per profile: when the login later expires, a fresh `kiro-cli login`

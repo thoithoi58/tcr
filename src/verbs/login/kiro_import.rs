@@ -50,19 +50,38 @@ pub async fn login_from_kiro(
         None,
         None,
     );
+    // The name kiro-cli's email gives this profile, when no account holds it yet.
+    let email_name = || {
+        crate::clients::kiro_login::kiro_cli_email(&login.profile_arn).filter(|email| {
+            config.name_free_for(&crate::base::identity::probe(
+                crate::base::provider::Provider::Kiro,
+                email,
+                Some(login.profile_arn.clone()),
+                None,
+                None,
+            ))
+        })
+    };
+    let mut rename = None;
     let resolved_name = if let Some(row) = config.identity_row(&probe) {
         if let Some(explicit) = name.filter(|explicit| *explicit != row.name) {
             bail!(
-                "this Kiro profile is already saved as '{}' — a re-import updates that row \
-                     and renames nothing, so --name '{explicit}' cannot apply. Nothing was written.",
+                "this Kiro profile is already saved as '{}' — a re-import updates that row, \
+                     so --name '{explicit}' cannot apply. Nothing was written.",
                 row.name
             );
+        }
+        // A row still carrying the name the import made up takes the email; a chosen one stays.
+        if name.is_none() && row.name == kiro_login_name(&login.profile_arn) {
+            rename = email_name().map(|email| (row.clone(), email));
         }
         row.name.clone()
     } else {
         let wanted = name
             .or(account_name)
-            .map_or_else(|| kiro_login_name(&login.profile_arn), str::to_string);
+            .map(str::to_string)
+            .or_else(email_name)
+            .unwrap_or_else(|| kiro_login_name(&login.profile_arn));
         let this_login = crate::base::identity::probe(
             crate::base::provider::Provider::Kiro,
             &wanted,
@@ -79,7 +98,17 @@ pub async fn login_from_kiro(
         wanted
     };
     let row = login.into_account(resolved_name);
-    let saved = finish_login_account(config_path, admitted.route, &config, row).await?;
+    let mut saved = finish_login_account(config_path, admitted.route, &config, row).await?;
+    if let Some((row, email)) = rename
+        && config::rename_account_entry(config_path, &row, &email)?
+    {
+        prose(format_args!(
+            "Renamed account '{}' to '{email}', the email kiro-cli reports. A running proxy \
+                 shows the new name after its next restart.",
+            row.name
+        ));
+        saved = email;
+    }
     if matches!(ui, LoginUi::Machine) {
         ui.emit(LoginEvent::Saved { account: &saved });
     }

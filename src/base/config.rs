@@ -27,7 +27,8 @@ mod serve_inputs;
 mod tokens;
 
 pub use account_edit::{
-    AccountRemoval, AccountWrite, CLAUDE_CODE_IMPORT_KEY, remove_account_entry, save_account,
+    AccountRemoval, AccountWrite, CLAUDE_CODE_IMPORT_KEY, remove_account_entry,
+    rename_account_entry, save_account,
 };
 pub use color::{ColorSource, best_readable_apca, derive_group_color, validate_hex_color};
 pub(crate) use edit::{CODEX_SYNC_PENDING_KEY, save_codex_token_sync_pending};
