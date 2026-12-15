@@ -95,6 +95,42 @@ pub fn remove_account_entry(path: &Path, target: &Account) -> Result<AccountRemo
     })
 }
 
+/// Rename the ONE `accounts` entry carrying `target`'s identity to `name`, and
+/// `controlAccount` with it when it named that entry, in one raw-document write (the shape of
+/// [`remove_account_entry`]). Group membership lives on the entry, so it moves with it.
+/// `false`, with nothing written, when no single entry carries the identity.
+pub fn rename_account_entry(
+    path: &Path,
+    target: &Account,
+    name: &str,
+) -> Result<bool, ConfigError> {
+    let mut doc = read_document(path)?;
+    let EntryMatch::One(index) = locate_account_entry(&doc, target) else {
+        return Ok(false);
+    };
+    let Some(entry) = doc
+        .get_mut("accounts")
+        .and_then(Value::as_array_mut)
+        .and_then(|entries| entries.get_mut(index))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(false);
+    };
+    entry.insert("name".to_string(), Value::String(name.to_string()));
+    let names_target = doc
+        .get("controlAccount")
+        .and_then(|raw| serde_json::from_value::<ControlAccountRef>(raw.clone()).ok())
+        .is_some_and(|control| control.name() == target.name);
+    if names_target {
+        doc.insert(
+            "controlAccount".to_string(),
+            Value::String(name.to_string()),
+        );
+    }
+    write_atomic(path, &serde_json::to_string_pretty(&doc)?)?;
+    Ok(true)
+}
+
 /// What a targeted [`save_account`] upsert did to the on-disk document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountWrite {

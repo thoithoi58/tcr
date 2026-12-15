@@ -28,6 +28,28 @@ pub struct KiroLogin {
     pub client_secret_expires_at_ms: i64,
 }
 
+impl KiroLogin {
+    /// The config row this login becomes, named `name`: identity (`accountUuid`) the profile
+    /// ARN, so the same profile always lands on the same row.
+    pub fn into_account(self, name: String) -> crate::base::config::Account {
+        crate::base::config::Account {
+            account_uuid: Some(self.profile_arn.clone()),
+            refresh_token: Some(self.refresh_token),
+            expires_at: Some(self.expires_at_ms),
+            kiro_profile_arn: Some(self.profile_arn),
+            kiro_region: Some(self.login_region),
+            kiro_client_id: Some(self.client_id),
+            kiro_client_secret: Some(self.client_secret),
+            kiro_client_secret_expires_at: Some(self.client_secret_expires_at_ms),
+            ..crate::base::config::Account::new(
+                name,
+                crate::base::provider::Provider::Kiro,
+                self.access_token,
+            )
+        }
+    }
+}
+
 /// Why the kiro-cli login could not be read. Each message is one line saying what to do.
 #[derive(Debug, thiserror::Error)]
 pub enum KiroLoginError {
@@ -161,6 +183,50 @@ pub fn read_kiro_login(db: Option<&Path>) -> Result<KiroLogin, KiroLoginError> {
         json.insert(slot.to_string(), value);
     }
     parse_kiro_login(&serde_json::Value::Object(json))
+}
+
+/// How long `kiro-cli whoami` may take before the import names the row without it.
+const WHOAMI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The email `kiro-cli whoami` reports for `profile_arn`, or `None` when it reports none for
+/// that profile: kiro-cli missing, signed out, signed in to another profile, or slower than
+/// [`WHOAMI_TIMEOUT`]. kiro-cli's database holds no email, so whoami, which asks AWS, is the
+/// only source. Blocking.
+pub fn kiro_cli_email(profile_arn: &str) -> Option<String> {
+    use crate::base::log_err::LogErr as _;
+    use std::io::Read as _;
+    let mut child = std::process::Command::new("kiro-cli")
+        .arg("whoami")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + WHOAMI_TIMEOUT;
+    while child.try_wait().ok()?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            child.kill().log_debug("killing a slow kiro-cli whoami");
+            child.wait().log_debug("reaping a slow kiro-cli whoami");
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    parse_whoami_email(&out, profile_arn)
+}
+
+/// The `Email:` line of `kiro-cli whoami`'s output, only when that output also names
+/// `profile_arn` on a line of its own, and only when it looks like an email.
+pub fn parse_whoami_email(out: &str, profile_arn: &str) -> Option<String> {
+    if !out.lines().any(|line| line.trim() == profile_arn) {
+        return None;
+    }
+    out.lines()
+        .find_map(|line| line.trim().strip_prefix("Email:"))
+        .map(str::trim)
+        .filter(|email| email.contains('@') && !email.contains(char::is_whitespace))
+        .map(str::to_string)
 }
 
 /// Where kiro-cli keeps its database: `~/Library/Application Support/kiro-cli/data.sqlite3` on

@@ -511,6 +511,14 @@ impl Manager {
                 Err(error) => Err(error),
             }
         };
+        // A Kiro login AWS refused may already be replaced by a later `kiro-cli login`.
+        let result = match result {
+            Err(error) if matches!(provider, crate::base::provider::Provider::Kiro) => self
+                .adopt_kiro_cli_login(idx, &name, account_uuid.as_deref(), &refresh_token)
+                .await
+                .unwrap_or(Err(error)),
+            other => other,
+        };
         match result {
             Ok(tokens) => {
                 // A *forced* success re-arms the refresh cooldown, collapsing a herd
@@ -614,6 +622,68 @@ impl Manager {
                 false
             }
         }
+    }
+
+    /// Take over the login kiro-cli holds now for Kiro row `idx`, whose refresh with
+    /// `stale_refresh` just failed: after the IAM Identity Center session ends, a
+    /// `kiro-cli login` is the only revival, and this spares the re-import that used to follow
+    /// it. `None` (nothing taken over) unless kiro-cli holds a login for this row's profile
+    /// (`arn`) with a different refresh token. The row gets that login's tokens and OIDC client
+    /// the way a live re-import does ([`Self::add_or_update_account`], which also writes the
+    /// file); its access token is the answer while live, else one refresh with its own client.
+    /// Never renames the row.
+    async fn adopt_kiro_cli_login(
+        &self,
+        idx: usize,
+        name: &str,
+        arn: Option<&str>,
+        stale_refresh: &str,
+    ) -> Option<Result<Tokens, oauth::OAuthError>> {
+        let refresher = Arc::clone(&self.refresher);
+        let login = tokio::task::spawn_blocking(move || refresher.kiro_cli_login())
+            .await
+            .ok()
+            .flatten()?;
+        if arn != Some(login.profile_arn.as_str()) || login.refresh_token == stale_refresh {
+            return None;
+        }
+        let client = KiroClient {
+            client_id: Some(login.client_id.clone()),
+            client_secret: Some(login.client_secret.clone()),
+            secret_expires_at_ms: Some(login.client_secret_expires_at_ms),
+            region: Some(login.login_region.clone()),
+        };
+        let live =
+            (!oauth::is_expired(Some(login.expires_at_ms), crate::now_ms())).then(|| Tokens {
+                id_token: None,
+                access_token: login.access_token.clone(),
+                refresh_token: Some(login.refresh_token.clone()),
+                expires_at_ms: login.expires_at_ms,
+            });
+        let refresh_token = login.refresh_token.clone();
+        let row = login.into_account(name.to_string());
+        let outcome = match self.me.get().and_then(std::sync::Weak::upgrade) {
+            Some(me) => tokio::task::spawn_blocking(move || me.add_or_update_account(row))
+                .await
+                .ok()?,
+            None => self.add_or_update_account(row),
+        };
+        if !matches!(outcome, AddAccountOutcome::Updated { idx: updated, .. } if updated == idx) {
+            tracing::warn!(account = %name, "the newer kiro-cli login did not land on this row");
+            return None;
+        }
+        tracing::info!(account = %name, "took over the newer kiro-cli login");
+        Some(match live {
+            Some(tokens) => Ok(tokens),
+            None => {
+                self.post_refresh(
+                    crate::base::provider::Provider::Kiro,
+                    refresh_token,
+                    &client,
+                )
+                .await
+            }
+        })
     }
 
     /// Start the refresh POST for a row of `provider`. A Kiro row presents its OIDC client, and
