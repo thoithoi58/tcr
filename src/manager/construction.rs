@@ -67,6 +67,11 @@ impl Manager {
         // `locked_name` above.
         let control_pooled = config.control_pooled;
         let control_identity = config.control_identity;
+        let shared_upstream = config.shared_upstream_pool.then(|| {
+            Mutex::new(serving::serving_client::SharedUpstream::new(
+                config.http1_only,
+            ))
+        });
 
         // Hours → ms once, at construction. `i64::from` then a checked multiply:
         // a hand-edited `resetUrgencyTierHours` of, say, 100_000_000 would
@@ -141,7 +146,7 @@ impl Manager {
             usage,
             refresher,
             prober,
-            plan_prober: RwLock::new(Arc::new(crate::records::probe::LivePlanProber)),
+            plan_prober: RwLock::new(Arc::new(crate::records::probe::LivePlanProber::new())),
             warmer,
             warm_in_flight: AtomicBool::new(false),
             auto_resets: Mutex::new(resets::auto::Ledger::default()),
@@ -152,6 +157,11 @@ impl Manager {
             mutation_released: AtomicBool::new(false),
             usage_gates: Mutex::new(HashMap::new()),
             wake: crate::clients::wake::WakeDetector::new(),
+            shared_upstream,
+            reset_client: crate::clients::wake::SleepAwareClient::new(
+                "reset claims",
+                resets::reset_client,
+            ),
             upstream,
             codex_upstream,
             kiro_upstream,

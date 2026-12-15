@@ -119,6 +119,10 @@ struct FleetView: View {
     /// the disagreement `PeersSnapshot`'s own header exists to prevent.
     @StateObject private var peers = PeerController()
     @StateObject private var resets = CodexResetController()
+    /// The Disk tab's scanner owner: inert until the tab is selected with the panel on screen.
+    @StateObject private var disk: DiskController
+    /// Which of Disk and Peers the strip shows (Settings), the shell's one instance.
+    @ObservedObject private var panelTabs: PanelTabsPreference
 
     /// Surfaced in place rather than swallowed: a button that silently does
     /// nothing is worse than one that says why.
@@ -132,6 +136,7 @@ struct FleetView: View {
 
     /// Honour the system Reduce Motion setting, the way ``QuotaBar`` does.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     /// Measured height of every child the list draws — each account row, each
     /// group heading and each band heading — keyed by that child's identity in
@@ -275,6 +280,10 @@ struct FleetView: View {
     /// (``RunningCallStats/cpuPercent`` is `nil`) and the row prints memory
     /// alone rather than a 0% nobody measured.
     @State private var runningProcesses: [String: RunningCallStats] = [:]
+    /// A process walk is out (``refreshProcesses()``).
+    @State private var processesReading = false
+    /// A refresh was asked for while a walk was out; one more runs when it returns.
+    @State private var processesStale = false
 
     /// When this app first saw the fleet read live with every account at
     /// zero requests, in a row. `nil` once any account has served a request,
@@ -283,9 +292,9 @@ struct FleetView: View {
     /// ``NoRequestsBanner``.
     @State private var zeroRequestsSince: Date?
 
-    /// The running `claude` process count, refreshed alongside
-    /// ``runningProcesses`` off the same ``ProcessTable/read()`` walk this
-    /// panel already does for the Tools tab. `nil` before the first read.
+    /// The running `claude` process count, from the same off-main walk that
+    /// fills ``runningProcesses`` (``PanelProcesses``). `nil` before the first
+    /// read.
     @State private var claudeCount: Int?
 
     /// Where Claude is routed, read once per poll rather than once per render
@@ -312,6 +321,12 @@ struct FleetView: View {
     /// The tcr inside TcrBar when this Mac has no other, for the Codex line that
     /// says to start codex with `tcr run --codex`; `nil` while unknown.
     private let bundledTcrSeed: String?
+
+    /// The version the footer line states, as the render harness names it. An
+    /// unbundled binary has no Info.plist, so without a seed every render read
+    /// a bare "TcrBar" and the version line was never drawn at its real width.
+    /// `nil` in the live app, which reads ``AppBuild``.
+    private let appVersionSeed: String?
 
     /// The kill a confirm is currently open for, `nil` when none is.
     ///
@@ -357,6 +372,8 @@ struct FleetView: View {
         runOpenPanel: @escaping (NSOpenPanel) -> URL? = { _ in nil },
         onFindingTurnedOn: @escaping () -> Void = {},
         initialTab: PanelTab = .accounts,
+        panelTabs: PanelTabsPreference? = nil,
+        diskSettings: DiskSettings? = nil,
         // Found in review (2026-09-12): `snapshotMode` never reads
         // real session files (comment above, `body`'s `.onAppear`), so every
         // render-states Sessions/Tools fixture used to join to NOTHING and
@@ -407,6 +424,9 @@ struct FleetView: View {
         // names. Seeded because a render never reads the bundle or the disk for
         // it; the live app resolves it beside ``codexPresence``.
         initialBundledTcrWithoutCLI: String? = nil,
+        // The marketing version the footer line states. Seeded because a render
+        // runs outside the bundle and has none; the live app reads the bundle.
+        initialAppVersion: String? = nil,
         // The row (``FleetSectionRow/id``) whose hover card shows on the first
         // frame. The render harness has no pointer, so this is the only way it
         // can draw the card; the live app leaves it `nil` and the pointer
@@ -448,6 +468,8 @@ struct FleetView: View {
         self.runOpenPanel = runOpenPanel
         self.onFindingTurnedOn = onFindingTurnedOn
         self._selectedTab = State(initialValue: initialTab)
+        self.panelTabs = panelTabs ?? PanelTabsPreference()
+        self._disk = StateObject(wrappedValue: DiskController(settings: diskSettings))
         self._sessionFiles = State(initialValue: initialSessionFiles)
         self._machine = State(initialValue: initialMachineStats)
         self._runningProcesses = State(initialValue: initialRunningProcesses)
@@ -460,6 +482,7 @@ struct FleetView: View {
         self.peerSharingSeed = initialPeerSharing
         self.homeDirectory = initialHomeDirectory ?? HomePath.current
         self.bundledTcrSeed = initialBundledTcrWithoutCLI
+        self.appVersionSeed = initialAppVersion
         self._hoverCard = State(initialValue: HoverCardTracker(shown: initialHoverCard))
         self._litAccount = State(initialValue: initialLitAccount)
         self._keptOpen = State(
@@ -498,9 +521,10 @@ struct FleetView: View {
         .onAppear {
             if !snapshotMode {
                 codexBannerSnapshot.peerSharing = peers.snapshot.sharing
+                // The process walk (claude count, Tools stats) runs when the
+                // session files land, off the main thread: refreshProcesses().
                 refreshSessionFiles()
                 refreshMachine()
-                refreshClaudeCount()
                 claudeRoute = ClaudeRouteRead.current()
             }
             syncPeersProvider()
@@ -512,7 +536,6 @@ struct FleetView: View {
             if !snapshotMode {
                 refreshSessionFiles()
                 refreshMachine()
-                refreshClaudeCount()
                 refreshZeroRequestsSince()
                 claudeRoute = ClaudeRouteRead.current()
                 pruneKeptOpenCards()
@@ -774,12 +797,21 @@ struct FleetView: View {
     /// operator's standing choice (and a persisted preference), and a fleet
     /// coming back should return them to the tab they were on, not to
     /// whatever an outage picked for them.
-    private var v4Tabs: [PanelTab] { hasFleet ? PanelTab.allCases : [.accounts] }
+    ///
+    /// Disk and Peers show as Settings says (``PanelTabsPreference``). The
+    /// render harness keeps the four tabs its existing scenes were drawn with;
+    /// the Disk scenes compose their own strip.
+    private var v4Tabs: [PanelTab] {
+        guard hasFleet else { return [.accounts] }
+        if snapshotMode { return PanelTab.allCases.filter { $0 != .disk } }
+        let shown = Set(panelTabs.shown(from: PanelTab.allCases.map(\.rawValue)))
+        return PanelTab.allCases.filter { shown.contains($0.rawValue) }
+    }
 
     /// The tab whose body, summary, footer text and actions are actually
     /// drawn. Reading ``selectedTab`` directly is the bug: it can name a tab
-    /// the strip is not offering.
-    private var visibleTab: PanelTab { hasFleet ? selectedTab : .accounts }
+    /// the strip is not offering, which a tab hidden in Settings now also is.
+    private var visibleTab: PanelTab { v4Tabs.contains(selectedTab) ? selectedTab : .accounts }
 
     /// A badge per tab, from the same counts on EVERY tab — including the one
     /// being looked at, which the pre-v4 strip dropped: it drew zero badge
@@ -847,8 +879,9 @@ struct FleetView: View {
                 }
             // No summary line: a summary of nothing is a fabricated
             // measurement, which is the same refusal the two tabs above make
-            // when the server predates the sessions wire.
-            case .peers:
+            // when the server predates the sessions wire. Disk's headline is
+            // inside its own tab, beside the figures it sums.
+            case .peers, .disk:
                 EmptyView()
             }
         }
@@ -956,6 +989,10 @@ struct FleetView: View {
                     // card cannot start a second kind of update check.
                     onCheckForUpdates: { updater.checkForUpdates() },
                     onFindingTurnedOn: onFindingTurnedOn)
+            case .disk:
+                // Drawn hidden under the selected tab like Peers, so it starts
+                // its scanner on being selected, not on appearing.
+                DiskTabV4(controller: disk, snapshotMode: snapshotMode, isActive: visibleTab == .disk)
             }
         default:
             // Every not-a-fleet state keeps the banner it already had: those
@@ -1141,9 +1178,14 @@ struct FleetView: View {
         PanelFooter(
             leading: v4FooterLeading(tab),
             leadingSystemImage: tab == .sessions ? "shippingbox" : nil,
+            leadingHelp: tab == .accounts ? appBuildHelp : nil,
+            link: tab == .accounts ? updateCheckLink : nil,
             trailing: v4FooterTrailing(tab)
         ) {
             VStack(alignment: .leading, spacing: V4.buttonGap) {
+                if tab == .disk, let settings = disk.settings {
+                    DiskAutoCleanLine(controller: disk, settings: settings, now: Date())
+                }
                 if tab == .accounts {
                     v4Actions
                 }
@@ -1153,20 +1195,50 @@ struct FleetView: View {
                         .foregroundStyle(Tok.spent)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                // Only when something is off. `.supervising` says "Supervised
-                // by TcrBar (pid N)", which the row of controls right above it
-                // already says by offering "Stop server" — a footer line that
-                // repeats the state of the button beside it is a line the
-                // mockup's footer does not have and does not need.
-                if !server.state.isOurChild {
-                    Text(server.summary)
-                        .font(V4.font(V4.footerSize))
-                        .foregroundStyle(Tok.mute)
-                        .fixedSize(horizontal: false, vertical: true)
+                // The Accounts tab draws this sentence inside `v4Actions`,
+                // beside "Take over port…"; the other tabs, which draw no
+                // server buttons, keep it on a line of its own.
+                if !server.state.isOurChild, tab != .accounts {
+                    serverSummaryText
                 }
                 v4FooterAwakeQuit
             }
         }
+    }
+
+    /// What the server is doing, when it is not TcrBar's own child.
+    ///
+    /// Only when something is off. `.supervising` says "Supervised by TcrBar
+    /// (pid N)", which the row of controls right above it already says by
+    /// offering "Stop server" — a footer line that repeats the state of the
+    /// button beside it is a line the mockup's footer does not have and does
+    /// not need.
+    private var serverSummaryText: some View {
+        Text(server.summary)
+            .font(V4.font(V4.footerSize))
+            .foregroundStyle(Tok.mute)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// "Check for updates", the footer line's link beside the version (the
+    /// footer mockup's option B). The same `Updater` as the menu bar item and
+    /// the "Update…" button, so the panel cannot start a second kind of update
+    /// check.
+    private var updateCheckLink: PanelFooterLink {
+        PanelFooterLink(
+            title: "Check for updates",
+            help: "Runs the same check as Check for Updates in the menu bar."
+        ) { updater.checkForUpdates() }
+    }
+
+    /// The version line's hover help: the full label with its build sha, then
+    /// the build number, so the line itself can state the version alone.
+    private var appBuildHelp: String? {
+        guard let label = AppBuild.label else { return nil }
+        guard let build = AppBuild.buildDetail(buildNumber: AppBuild.buildNumber) else {
+            return label
+        }
+        return "\(label), \(build)"
     }
 
     /// Last row above the rule, on every tab: it is app state, not tab state,
@@ -1176,15 +1248,14 @@ struct FleetView: View {
     /// Settings uses (``QuitConfirmation``) — the panel's own most-expensive
     /// action, same as `v4Actions`' "Take over port…".
     ///
-    /// Beside Quit, "Check for updates" as a text link rather than a fifth
-    /// button: five bordered buttons do not fit across the panel, which is why
-    /// the check left it once already (see ``fleetActions``). It sits on THIS row
-    /// because the row is about TcrBar itself, and because the version line
-    /// below the rule, its first home in the mockup, has no room: with the
-    /// build hash the label already runs to the server sha, and the link cut it
-    /// to "TcrBar 1.1.18 · a…" in `--render-states`. The same `Updater` as the
-    /// menu bar item and the "Update…" button, so the panel cannot start a
-    /// second kind of update check.
+    /// "Check for updates" no longer sits here, beside Quit: it is a link on
+    /// the version line below the rule (``updateCheckLink``), the footer
+    /// mockup's option B. It left that line once because the build hash ran
+    /// the label into the server sha and the link cut it to "TcrBar 1.1.18 ·
+    /// a…"; the line now states the version alone and the hash is its hover
+    /// help (``appBuildHelp``), which is what makes the room. Here it drew in
+    /// the system accent, a blue no mockup uses, on a row that is otherwise
+    /// app state.
     private var v4FooterAwakeQuit: some View {
         HStack(spacing: V4.buttonGap) {
             if snapshotMode {
@@ -1213,18 +1284,6 @@ struct FleetView: View {
                 .accessibilityLabel("Keep this Mac awake")
             }
             Spacer(minLength: 0)
-            Button {
-                updater.checkForUpdates()
-            } label: {
-                Text("Check for updates")
-                    .font(V4.font(V4.muteSize))
-                    .foregroundStyle(Tok.accent)
-                    .lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .help("Runs the same check as Check for Updates in the menu bar.")
-            .accessibilityLabel("Check for updates")
             V4Button(title: "Quit", role: .danger) { QuitConfirmation.confirm() }
         }
     }
@@ -1236,7 +1295,13 @@ struct FleetView: View {
     /// they always said.
     private func v4FooterLeading(_ tab: PanelTab) -> String {
         switch tab {
-        case .accounts: return AppBuild.label ?? "TcrBar"
+        // The version alone: its build sha is the hover help
+        // (``appBuildHelp``), which leaves the line room for its link.
+        case .accounts:
+            guard let version = snapshotMode ? appVersionSeed : AppBuild.shortVersion else {
+                return "TcrBar"
+            }
+            return "TcrBar \(version)"
         // Both Claude-only lines, here and in ``SessionsCodexCopy``, are sized
         // to fit beside their trailing fact at 372 pt: the longer "proxy +
         // Claude Code session files" and "from request bodies only · nothing
@@ -1254,11 +1319,15 @@ struct FleetView: View {
             }
             return "request bodies only · nothing logged"
         case .peers: return "peer mesh · nothing built yet"
+        case .disk: return DiskTab.footerLeading(roots: disk.roots.roots.count, progress: disk.progress)
         }
     }
 
     private func v4FooterTrailing(_ tab: PanelTab) -> String? {
         if tab == .sessions { return "sparkline: req/min, 30m" }
+        if tab == .disk {
+            return DiskTab.footerTrailing(disk.progress, last: disk.lastActivity, kept: disk.kept.count)
+        }
         guard case .loaded(let fleet) = poller.state, let sha = fleet.serverSha else { return nil }
         // With a Codex account the Tools footer's provenance sentence says
         // "request and response bodies · nothing logged", 268.8 pt, and beside
@@ -1310,8 +1379,16 @@ struct FleetView: View {
             // Disabled rather than silently no-op: the spawn path refuses a
             // second child, so with one already supervised the click would do
             // nothing and look like a failure.
+            //
+            // The sentence that says why sits on the same row, at its left: it
+            // and the button are one fact about the proxy, and on a row of
+            // their own each left the other's side empty, so the not-supervised
+            // footer ran to four rows where the footer mockup draws two.
+            // Baselines, not centres: a long refusal wraps, and the button
+            // stays beside its first line.
             if !server.state.isOurChild {
-                HStack(spacing: V4.buttonGap) {
+                HStack(alignment: .firstTextBaseline, spacing: V4.buttonGap) {
+                    serverSummaryText
                     Spacer(minLength: 0)
                     V4Button(
                         title: "Take over port…",
@@ -1319,6 +1396,8 @@ struct FleetView: View {
                         help:
                             "Replace the proxy currently holding the port. Expensive — asks first."
                     ) { confirmTakeover() }
+                    // The sentence wraps; the button never truncates for it.
+                    .fixedSize()
                 }
             }
         }
@@ -1683,6 +1762,8 @@ struct FleetView: View {
                     snapshotMode: snapshotMode, onOpenSettings: onSettings,
                     onCheckForUpdates: { updater.checkForUpdates() },
                     onFindingTurnedOn: onFindingTurnedOn)
+            case .disk:
+                DiskTabV4(controller: disk, snapshotMode: snapshotMode)
             }
         }
     }
@@ -1728,7 +1809,7 @@ struct FleetView: View {
         // No badge until there is something countable to badge, and a peer
         // count is not it: a pinned peer that is asleep is the normal state,
         // so a "2" here would read as activity when it means membership.
-        case .peers: return nil
+        case .peers, .disk: return nil
         }
     }
 
@@ -1975,7 +2056,7 @@ struct FleetView: View {
                 HStack(spacing: V4.dotTrailingGap) {
                     StatusDot(activity: row.activity)
                     NameText(text: row.displayName)
-                    DimText(text: sessionSubtitle(row, showProject: showProjectTag))
+                    MuteText(text: sessionSubtitle(row, showProject: showProjectTag))
                 }
                 .layoutPriority(1)
             } trailing: {
@@ -2005,7 +2086,12 @@ struct FleetView: View {
                 // the right of the row, as the mockup wraps it. Kept
                 // inline, it competes with a 64 pt sparkline for the same width
                 // and the SESSION NAME is what loses — "teamclau…".
-                DimText(text: sessionSubtitle(row, showProject: showProjectTag))
+                //
+                // `mute` at 12, the mockup's `.sub`, one step under the
+                // metrics line below it. In `dim` at the metrics' own size the
+                // name, the subtitle and the metrics were three lines of near
+                // equal weight, and the row had no order to read in.
+                MuteText(text: sessionSubtitle(row, showProject: showProjectTag))
                 HStack(spacing: 0) {
                     Text("\(row.session.requests) req")
                         .monospacedDigit()
@@ -2452,7 +2538,7 @@ struct FleetView: View {
                 HStack(spacing: V4.quotaGap) {
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: V4.barRadius)
-                            .fill(Tok.ink.opacity(V4.barTrackAlpha))
+                            .fill(V4.barTrack(colorScheme))
                             .frame(width: V4.barCappedWidth)
                         RoundedRectangle(cornerRadius: V4.barRadius)
                             // Amber, not the neutral ink the BY TOOL bars
@@ -2522,7 +2608,7 @@ struct FleetView: View {
                     if let cap {
                         ProgressRing(
                             fraction: (elapsed ?? 0) / cap,
-                            tint: isNearTimeout ? Tok.spent : Tok.ok,
+                            tint: isNearTimeout ? Tok.spent : Tok.okFill,
                             accessibilityText: elapsed.map {
                                 "\(durationLabel($0)) of \(Int(cap))s"
                             },
@@ -2680,7 +2766,7 @@ struct FleetView: View {
         // The row's stats are now a reading of a process that is ending. One
         // extra table walk here is cheaper than a row that keeps drawing a
         // ✕ for the thing it just killed until the next poll lands.
-        refreshRunningProcesses()
+        refreshProcesses()
     }
 
     /// One poll's session files: Claude Code's, and, when this Mac has a codex
@@ -2729,7 +2815,7 @@ struct FleetView: View {
             }
             codexRolloutJoin = reading.join
             sessionFiles = reading.files
-            refreshRunningProcesses()
+            refreshProcesses()
         }
     }
 
@@ -2740,31 +2826,42 @@ struct FleetView: View {
     /// has nothing to kill". A call whose session file carries no pid, or
     /// which the wire gave no `startedMs`, is skipped here rather than
     /// half-matched later.
-    private func refreshRunningProcesses() {
-        guard case .loaded(let fleet) = poller.state, !fleet.toolsRunning.isEmpty else {
-            runningProcesses = [:]
+    ///
+    /// The same walk also gives ``claudeCount`` (see ``NoRequestsBanner``), so
+    /// a poll walks the process table once, on a background task
+    /// (``PanelProcesses``), and the main thread only assigns the answer. A
+    /// request that lands while a walk is out marks it stale and is served by
+    /// one more walk when that one returns, so a kill's re-read is never lost.
+    private func refreshProcesses() {
+        guard !processesReading else {
+            processesStale = true
             return
         }
-        let calls = fleet.toolsRunning.compactMap { entry -> RunningCallKey? in
+        processesReading = true
+        processesStale = false
+        let calls = runningCallKeys()
+        let previous = runningProcesses
+        Task {
+            let reading = await PanelProcesses.read(
+                calls: calls, previous: previous, now: Date())
+            processesReading = false
+            claudeCount = reading.claudeCount
+            runningProcesses = reading.running
+            if processesStale { refreshProcesses() }
+        }
+    }
+
+    /// Every running Bash call this poll can match to a process; empty when
+    /// the read did not load or nothing is running.
+    private func runningCallKeys() -> [RunningCallKey] {
+        guard case .loaded(let fleet) = poller.state else { return [] }
+        return fleet.toolsRunning.compactMap { entry -> RunningCallKey? in
             guard entry.call.tool == "Bash",
                 let pid = sessionFiles[entry.sessionId]?.pid,
                 let startedMs = entry.call.startedMs
             else { return nil }
             return RunningCallKey(id: entry.id, sessionPid: pid, startedMs: startedMs)
         }
-        guard !calls.isEmpty else {
-            runningProcesses = [:]
-            return
-        }
-        runningProcesses = ProcessStats.poll(
-            calls: calls, table: ProcessTable.read(), previous: runningProcesses, now: Date())
-    }
-
-    /// A second, cheap walk of the same process table ``refreshRunningProcesses()``
-    /// reads, since that function returns early whenever nothing is running and
-    /// this count needs an answer either way. See ``NoRequestsBanner``.
-    private func refreshClaudeCount() {
-        claudeCount = ProcessTable.read().filter { $0.name == "claude" }.count
     }
 
     /// Drops every kept-open account the poll that just landed no longer
@@ -3007,11 +3104,17 @@ struct FleetView: View {
         return "updated \(Int((elapsed / 86400).rounded()))d ago"
     }
 
-    /// Sessions tab summary — two lines, top to bottom: a state sentence with
-    /// a right-aligned "waiting on you" count, then the numbers line.
-    /// `docs/design/panel-tabs-mockup.html`'s Sessions panel: "10 live, 4
-    /// working" / "0 waiting on you" over "$143/h · $2,995 today · $1,582
-    /// live · 10/18 accounts · 303 err".
+    /// Sessions tab summary — two lines, top to bottom: the lead line, then
+    /// the numbers line ("$143/h · $2,995 today · $1,582 live · 10/18 accounts
+    /// · 303 err").
+    ///
+    /// The lead line is `panel-tabs-mockup.html`'s `.sum`: "12 sessions · ●
+    /// 7 busy · ● 1 waiting · ● 4 idle" at the summary size, the total in ink
+    /// at 600 and each state behind its own dot (``sessionsLead``). It was
+    /// "5 live, 2 working" at 11 pt with "1 waiting on you" pushed to the
+    /// right edge: the one line that says what the tab holds drew smaller than
+    /// the rows under it, and idle sessions were never counted at all. The
+    /// waiting clause keeps its urgency by turning amber when it is not zero.
     ///
     /// Joined with ``sessionFiles`` the same way ``sessionsList(_:)`` does,
     /// through the identical ``JoinedSession/activity`` reading — so the
@@ -3049,21 +3152,60 @@ struct FleetView: View {
                 numbers.append(summaryPhrase("\(fleet.toolsTotalErrors) err"))
             }
         }
+        let idle = joined.count - working - waiting
         return VStack(alignment: .leading, spacing: Tok.tightSpacing) {
-            HStack(alignment: .firstTextBaseline) {
-                (Text("\(joined.count) live, ").fontWeight(.semibold)
-                    + Text("\(working) working").fontWeight(.semibold).foregroundColor(Tok.ok))
-                    .font(Tok.secondaryDigitFont)
-                Spacer(minLength: V4.buttonGap)
-                Text("\(waiting) waiting on you")
-                    .font(V4.font(V4.muteSize))
-                    .foregroundColor(waiting > 0 ? Tok.near : Tok.mute)
+            // Two sizes, widest first, at one fixed line height: a fleet with
+            // three-digit counts steps the line down two points rather than
+            // wrapping it, so no count can move the list below.
+            ViewThatFits(in: .horizontal) {
+                sessionsLead(joined.count, working, waiting, idle, size: V4.summarySize)
+                sessionsLead(
+                    joined.count, working, waiting, idle,
+                    size: V4.summarySize - V4.sessionsLeadStepDown)
             }
+            .frame(height: V4.lineHeight(V4.summarySize), alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "\(joined.count) sessions, \(working) busy, \(waiting) waiting, \(idle) idle")
             joinedBySeparator(numbers)
                 .font(V4.font(V4.muteSize))
                 .foregroundColor(Tok.mute)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(Tok.secondaryLineSpacing)
+        }
+    }
+
+    /// One rendering of the Sessions lead line at `size`, unwrapped, for
+    /// ``sessionsSummaryLine(_:)``'s `ViewThatFits`.
+    private func sessionsLead(
+        _ total: Int, _ busy: Int, _ waiting: Int, _ idle: Int, size: CGFloat
+    ) -> some View {
+        HStack(spacing: 0) {
+            Text("\(total) sessions")
+                .font(V4.font(size, .semibold))
+                .foregroundStyle(Tok.ink)
+            sessionsLeadClause("\(busy) busy", dot: Tok.statusBusy, halo: true)
+            sessionsLeadClause(
+                "\(waiting) waiting", dot: Tok.statusWaiting, halo: true,
+                ink: waiting > 0 ? Tok.near : Tok.dim)
+            sessionsLeadClause("\(idle) idle", dot: Tok.statusIdle, halo: false)
+        }
+        .font(V4.font(size))
+        .foregroundStyle(Tok.dim)
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// ` · ● 7 busy`: the separator, the state's dot, then the clause.
+    private func sessionsLeadClause(
+        _ text: String, dot: Color, halo: Bool, ink: Color = Tok.dim
+    ) -> some View {
+        HStack(spacing: 0) {
+            Text(" · ").foregroundStyle(Tok.mute)
+            SummaryDot(tint: dot, halo: halo)
+                .padding(.trailing, V4.dotTrailingGap)
+            Text(text).foregroundStyle(ink)
         }
     }
 
@@ -4544,7 +4686,7 @@ struct FleetView: View {
 /// ``DefaultTabPreference/validTabs``, which `DefaultTabPreferenceTests` and
 /// `PeersPanelWiringTests` both pin.
 enum PanelTab: String, Equatable, CaseIterable {
-    case accounts, sessions, tools, peers
+    case accounts, sessions, tools, disk, peers
 
     var title: String {
         switch self {
@@ -4561,6 +4703,7 @@ enum PanelTab: String, Equatable, CaseIterable {
         case .accounts: return "Accts"
         case .sessions: return "Sessions"
         case .tools: return "Tools"
+        case .disk: return "Disk"
         case .peers: return "Peers"
         }
     }
@@ -4570,6 +4713,7 @@ enum PanelTab: String, Equatable, CaseIterable {
         case .accounts: return "gauge"
         case .sessions: return "person.2"
         case .tools: return "terminal"
+        case .disk: return "internaldrive"
         case .peers: return "network"
         }
     }
@@ -6024,7 +6168,8 @@ struct AccountRow: View {
 
     private func performReset(retrying: Bool, kind: ResetKind? = nil) {
         Task {
-            let attempt = retrying
+            let attempt =
+                retrying
                 ? await resets.retry(account: account.ref)
                 : await resets.redeem(account: account.ref, kind: kind, confirmed: true)
             guard case .finished(let outcome) = attempt else { return }

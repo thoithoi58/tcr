@@ -35,6 +35,9 @@ struct SummaryLine: View {
     var lineHelp: [String?] = []
     /// The Accounts money line passes ``V4/stripHeadlineSize`` to match the pool rows under it.
     var size: CGFloat = V4.summarySize
+    /// The gap under the last line: ``V4/summaryPaddingBottom`` except on
+    /// the Accounts tab (``V4/accountsSummaryPaddingBottom``).
+    var bottomPadding: CGFloat = V4.summaryPaddingBottom
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -48,7 +51,7 @@ struct SummaryLine: View {
             }
         }
         .padding(.horizontal, V4.summaryPaddingSide)
-        .padding(.bottom, V4.summaryPaddingBottom)
+        .padding(.bottom, bottomPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
@@ -103,7 +106,8 @@ extension SummaryLine {
             return SummaryLine(
                 lines: lines.map { $0.map { Run($0) } },
                 lineHelp: lines.count == 2 ? [nil, AccountsSummary.usageHelp(fleet)] : [],
-                size: V4.stripHeadlineSize)
+                size: V4.stripHeadlineSize,
+                bottomPadding: V4.accountsSummaryPaddingBottom)
         }
         var second: [Run] = []
         if fleet.hasUsage {
@@ -121,7 +125,11 @@ extension SummaryLine {
                 second.append(Run(text: "\(unpriced) unpriced today", tint: Tok.mute))
             }
         }
-        return second.isEmpty ? nil : SummaryLine(lines: [second], size: V4.stripHeadlineSize)
+        return second.isEmpty
+            ? nil
+            : SummaryLine(
+                lines: [second], size: V4.stripHeadlineSize,
+                bottomPadding: V4.accountsSummaryPaddingBottom)
     }
 }
 

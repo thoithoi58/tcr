@@ -2229,7 +2229,7 @@ struct PeersTabV4: View {
                 Task { await controller.refresh() }
             } label: {
                 Circle()
-                    .fill(row.awake ? Tok.ok : Tok.inkFaint)
+                    .fill(row.awake ? Tok.okFill : Tok.inkFaint)
                     // The one element on an ended row that dims. It carries
                     // no word, so nothing legible is spent on saying "past".
                     .opacity(row.meter.isEnded ? V4.endedGlyphOpacity : 1)
@@ -2720,6 +2720,7 @@ struct GatewayMeter: View {
 /// The bar both meters draw. Private geometry, no payload of its own: it takes
 /// a number and a string, so it cannot be the place a unit goes missing.
 private struct MeterBody: View {
+    @Environment(\.colorScheme) private var colorScheme
     /// Wide enough for `carried`, the longer of the two labels, so the two
     /// meters' bars start at one x whichever kind of row draws them.
     static let labelWidth: CGFloat = 48
@@ -2740,7 +2741,7 @@ private struct MeterBody: View {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: V4.barRadius)
-                            .fill(Tok.ink.opacity(V4.barTrackAlpha))
+                            .fill(V4.barTrack(colorScheme))
                         RoundedRectangle(cornerRadius: V4.barRadius)
                             .fill(tint)
                             .frame(
@@ -2799,10 +2800,10 @@ struct PeerSwitch: View {
         Button(action: action) {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
-                    .fill(isOn ? Tok.ok.opacity(0.85) : Tok.ink.opacity(V4.barTrackAlpha))
+                    .fill(isOn ? Tok.okFill.opacity(0.85) : Tok.ink.opacity(V4.barTrackAlpha))
                     .overlay(
                         Capsule().strokeBorder(
-                            isOn ? Tok.ok.opacity(0.5) : Tok.cardLine,
+                            isOn ? Tok.okFill.opacity(0.5) : Tok.cardLine,
                             lineWidth: V4.panelBorderWidth))
                 Circle()
                     .fill(Tok.panelTopEdge)

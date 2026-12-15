@@ -40,7 +40,7 @@ extension QuotaBarTintSource {
         case .measuredWithoutState: return Tok.mute
         case .state(.near): return Tok.near
         case .state(.spent): return Tok.spent
-        case .state(.ok): return Tok.ok
+        case .state(.ok): return Tok.okFill
         case .state(.unknown): return Tok.mute
         }
     }
@@ -67,6 +67,7 @@ extension QuotaBarTintSource {
 ///    from the enclosing group's identity colour. A 98 % window used to draw in
 ///    its group's violet beside an OK pill.
 struct QuotaRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     let label: String
     /// `nil` is an unmeasured window: an explicit empty track, never a zero-width
     /// fill, because a zero reading and an absent one mean opposite things.
@@ -153,7 +154,7 @@ struct QuotaRow: View {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: V4.barRadius)
-                        .fill(Tok.ink.opacity(V4.barTrackAlpha))
+                        .fill(V4.barTrack(colorScheme))
                     if let fillTint {
                         RoundedRectangle(cornerRadius: V4.barRadius)
                             .fill(fillTint)

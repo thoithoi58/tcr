@@ -1571,6 +1571,47 @@ fn relay_mode(
     None
 }
 
+/// Claude Code's background calls: analytics batches (`/api/event_logging/v2/batch`)
+/// and feature-flag evaluation (`/api/eval/sdk-<key>`). Matched by [`path_is_under`].
+const ONE_SHOT_PREFIXES: [&str; 2] = ["/api/event_logging", "/api/eval"];
+
+/// How hard the pooled loop fights a TRANSPORT failure for this request, read once
+/// from the query-stripped path in [`handle`].
+///
+/// Only the pooled path reads it. A relayed request ([`relay_upstream`]) makes one
+/// attempt whatever its path, so the remote-session plumbing (`/v1/code/sessions/…/worker`,
+/// its heartbeat, events, event stream, presence and bridge, all under
+/// [`CLIENT_CREDENTIAL_PREFIXES`]) never reaches the ladder and needs no class here. A
+/// background call reaches this loop only when the client sent no bearer of its own
+/// ([`relay_mode`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetryClass {
+    /// The whole transport ladder: the offline waits, the same-account retries on a
+    /// fresh connection, rotation. A model request is worth holding for: the
+    /// session is waiting on it.
+    Ladder,
+    /// One attempt; the first transport failure is the client's answer. Nobody waits
+    /// on these calls, and the client retries or drops them itself, so holding one
+    /// only holds an account's in-flight slot. Measured 2026-12-14: in one day's DNS
+    /// outages, 284 offline-wait lines were telemetry batches, each holding its slot
+    /// for up to [`MAX_OFFLINE_WAITS_PER_REQUEST`] waits. The rotate arm would also
+    /// bench a healthy account over a telemetry call's connect failure.
+    OneShot,
+}
+
+impl RetryClass {
+    fn of_path(path: &str) -> Self {
+        if ONE_SHOT_PREFIXES
+            .iter()
+            .any(|base| path_is_under(path, base))
+        {
+            Self::OneShot
+        } else {
+            Self::Ladder
+        }
+    }
+}
+
 /// The client's own OAuth bearer, if the request carries one. `Bearer` is
 /// matched case-insensitively (RFC 9110 §11.1); an empty token is no bearer.
 fn client_bearer_of(headers: &HeaderMap) -> Option<&str> {
@@ -4496,7 +4537,11 @@ async fn handle_request(
     //  3. ROTATE: everything else — a route to a resolvable host that is refused,
     //     blackholed or timing out. That IS evidence about this route, so bench the
     //     account and let the rotation do its job.
+    //
+    // A `RetryClass::OneShot` request (telemetry, feature-flag eval) takes none of
+    // the three: its first transport failure is its answer.
 
+    let retry_class = RetryClass::of_path(&path);
     let wants = Wants {
         model: request_model.as_deref(),
         session_key,
@@ -4992,7 +5037,9 @@ async fn handle_request(
         // loop (as it used to be) reused whichever account was selected FIRST
         // for every later rotation attempt too, which is the bug
         // `AccountRuntime::http` exists to fix: every account collapsing onto
-        // one shared connection pool regardless of which one is serving.
+        // one shared connection pool regardless of which one is serving. With
+        // `sharedUpstreamPool` on that collapse is the configured choice, and
+        // this hands back the one shared client (`Manager::shared_upstream_pool`).
         let Some(http) = manager.http_client(idx) else {
             ladder.bench(idx);
             continue;
@@ -5081,6 +5128,37 @@ async fn handle_request(
                         wire,
                         crate::records::observations::ErrorKind::Transport,
                     );
+                    // A background call answers its first transport failure: no
+                    // offline wait, no retry, no rotation, no peer carry. It
+                    // answers through the ladder's own terminal responders (the
+                    // offline 503, the connect-phase 503, the unknown-outcome 502),
+                    // so the client reads the answer it would have got after the
+                    // ladder ran out, only sooner. See `RetryClass::OneShot`.
+                    if retry_class == RetryClass::OneShot {
+                        tracing::debug!(
+                            path = %path,
+                            account_index = idx,
+                            is_connect = err.is_connect(),
+                            is_timeout = err.is_timeout(),
+                            error = ?err,
+                            "background request failed in transport; answering without a retry"
+                        );
+                        if is_offline_error(&err) {
+                            let offline_failures = ladder.offline_failed();
+                            break 'attempt Step::Answer(offline_unavailable(
+                                provider,
+                                offline_failures,
+                            ));
+                        }
+                        if !err.is_connect() {
+                            ladder.unknown_outcome();
+                        }
+                        break 'attempt Step::Answer(bad_gateway(
+                            provider,
+                            ladder.tally().transport_failures,
+                            ladder.tally().unknown_outcome_transport_failure,
+                        ));
+                    }
                     // **Blind peer egress, the one offer per request.**
                     //
                     // Four conjuncts, and the first two are what stop a carry
@@ -5288,7 +5366,7 @@ async fn handle_request(
                         // account per request, a second reset here finds `idx`
                         // already recycled and goes straight to the retry,
                         // which by then really is on the fresh connection.
-                        manager.recycle_client_after_reset(idx);
+                        manager.recycle_client_after_reset(idx, &http);
                     }
                     if !err.is_connect()
                         && ladder.transport_retries(idx) < MAX_SAME_ACCOUNT_TRANSPORT_RETRIES

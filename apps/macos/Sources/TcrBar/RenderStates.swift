@@ -1032,6 +1032,13 @@ enum RenderStates {
                 if renderPeer(scene, appearance: appearance, into: directory) { written += 1 }
             }
         }
+        for scene in diskScenes where filter.admits(scene.name) {
+            matched += 1
+            for appearance in Appearance.allCases {
+                attempted += 1
+                if renderDisk(scene, appearance: appearance, into: directory) { written += 1 }
+            }
+        }
         // The same peers, with a Codex account in the fleet.
         for scene in mixedPeerScenes where filter.admits(scene.name) {
             matched += 1
@@ -1297,6 +1304,7 @@ enum RenderStates {
                 initialPeerSharing: seeds.peerSharing,
                 initialHomeDirectory: seeds.home,
                 initialBundledTcrWithoutCLI: seeds.bundledTcr,
+                initialAppVersion: fixtureAppVersion,
                 initialHoverCard: hoverCard,
                 initialLitAccount: litAccount,
                 initialKeptOpen: keptOpenFixture(for: scene.name)
@@ -1376,7 +1384,13 @@ enum RenderStates {
             return host.fittingSize
         }
         let closed = size()
-        let longNotice = String(repeating: "An example route is unavailable. ", count: 8)
+        // Long enough to make the banner's tab the TALLEST tab. The panel is as
+        // tall as its tallest tab (`TallestTabLayout`, #514), so a banner on a
+        // shorter tab moves nothing and this positive control failed for a
+        // reason that was not the banner: at 8 repeats `closed`, `polled` and
+        // `reopened` all measured 664 pt, while the banner drew fine. 60 repeats
+        // is about 25 lines, taller than any tab a fixture draws.
+        let longNotice = String(repeating: "An example route is unavailable. ", count: 60)
         if sessions {
             snapshot.observeSessionsLine(longNotice)
         } else {
@@ -1392,7 +1406,9 @@ enum RenderStates {
         let reopened = size()
         guard reopened.height > closed.height else {
             FileHandle.standardError.write(
-                Data("Codex banner check: reopening did not show the new banner\n".utf8))
+                Data(
+                    "Codex banner check: reopening did not show the new banner (closed \(closed.height), polled \(polled.height), reopened \(reopened.height))\n"
+                        .utf8))
             return false
         }
         if sessions { snapshot.observeSessionsLine(nil) } else { snapshot.observe(nil) }
@@ -1461,6 +1477,7 @@ enum RenderStates {
                 snapshotMode: true,
                 initialTab: .accounts,
                 initialSessionFiles: [:],
+                initialAppVersion: fixtureAppVersion,
                 initialKeptOpen: KeptOpenCards()
             )
             .environment(\.colorScheme, appearance == .dark ? .dark : .light)
@@ -3443,7 +3460,7 @@ enum RenderStates {
     /// every scene in this file, so a panel render and a sheet render cannot
     /// drift onto two different scales.
     @MainActor
-    private static func rasterise<V: View>(_ view: V, named name: String, into directory: URL)
+    static func rasterise<V: View>(_ view: V, named name: String, into directory: URL)
         -> Bool
     {
         let renderer = ImageRenderer(content: view)
@@ -3803,6 +3820,13 @@ enum RenderStates {
     /// "updated 50d ago" and grew by a day every day. A poll two seconds
     /// before the render reads "updated 2s ago" whatever the date.
     private static var recentPoll: Date { Date().addingTimeInterval(-2) }
+
+    /// The version every panel's footer line states. A render runs the bare
+    /// binary, outside any bundle, so ``AppBuild`` has no version to read and
+    /// the line read "TcrBar" alone, narrower than any shipped build draws it.
+    /// A release-shaped number, so the line and its link are reviewed at the
+    /// width a user sees.
+    private static let fixtureAppVersion = SettingsBuildFacts.fixtureVersion
 
     // MARK: - Fixtures
     //
@@ -4829,13 +4853,15 @@ enum RenderStates {
     private static var accessPillsJSON: String {
         let member: [String: Any] = [
             "access": [
-                "programs": [[
-                    "name": "Cyber Verification Program",
-                    "lines": [
-                        "Defense Access. SOC and incident response, malware analysis, and validating vulnerabilities.",
-                        "Doesn't apply to Fable 5.2.",
-                    ],
-                ]],
+                "programs": [
+                    [
+                        "name": "Cyber Verification Program",
+                        "lines": [
+                            "Defense Access. SOC and incident response, malware analysis, and validating vulnerabilities.",
+                            "Doesn't apply to Fable 5.2.",
+                        ],
+                    ]
+                ],
                 "models": ["claude-opus-5-5", "claude-mythos-5-2", "claude-mythos-5-1"],
             ]
         ]

@@ -74,6 +74,7 @@ const KNOWN_KEYS: &[KnownKey] = &[
     key("controlIdentity", KeyKind::Modelled),
     key("resetUrgencyTierHours", KeyKind::Modelled),
     key("http1Only", KeyKind::Modelled),
+    key("sharedUpstreamPool", KeyKind::Modelled),
     key("pricing", KeyKind::Modelled),
     key("usageRetentionDays", KeyKind::Modelled),
     key("accounts", KeyKind::Modelled),

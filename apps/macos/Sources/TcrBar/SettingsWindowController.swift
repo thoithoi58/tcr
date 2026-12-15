@@ -119,6 +119,9 @@ struct SettingsDependencies {
     var cupPoolPreference: MenuBarCupPoolPreference
     var defaultTabPreference: DefaultTabPreference
     var panelDensityPreference: PanelDensityPreference
+    var panelTabsPreference: PanelTabsPreference
+    /// Settings › Disk: the rules and folders, and the engine its "Check now" runs.
+    var diskCleaning: DiskCleaningEngine
     var groupController: GroupController
     var updater: Updater
     var claudeRoute: ClaudeRouteController
@@ -130,6 +133,12 @@ struct SettingsDependencies {
     /// it off the main thread, and only on a fleet holding a Codex account. The
     /// render harness passes a fixed answer, so no render looks at this Mac's tcr.
     var pathTcr: @Sendable () -> TcrTool.PathTcr? = { TcrTool.pathTcr() }
+    /// The version, sha and `tcr` path the sidebar and Settings › Updates
+    /// state, and the only place they read them. The live app reads the bundle
+    /// and the disk (``SettingsBuildFacts/live``); the render harness passes
+    /// ``SettingsBuildFacts/renderFixture``, so no render shows this Mac's
+    /// home folder or reads "development build".
+    var buildFacts: SettingsBuildFacts = .live
 }
 
 /// Reference-counted `.accessory` ↔ `.regular` toggling, the same pattern

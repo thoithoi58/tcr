@@ -138,9 +138,11 @@ struct FleetStripHeader: View {
     }
 }
 
-/// `.hseg`: a track filled from the bottom by the account's 5-hour room, or
+/// `.hseg`: a neutral track outlined in the account's tone (``V4/stripRoomEdgeAlpha``) filled
+/// from the bottom by the account's 5-hour room, or
 /// washed whole in red (out of tokens) or grey (parked, never measured).
 private struct StripSegmentView: View {
+    @Environment(\.colorScheme) private var colorScheme
     let kind: StripSegmentKind
     let ringed: Bool
 
@@ -148,9 +150,18 @@ private struct StripSegmentView: View {
         ZStack(alignment: .bottom) {
             Rectangle().fill(background)
             if case .room(let room, let tone) = kind {
+                // The outline UNDER the fill: it rings the empty part of the
+                // cell and the fill paints over the rest, so a full segment is
+                // flat green and only the part with no room left is outlined.
+                // Drawn over the fill, every full segment wore a darker 1 pt
+                // edge at 2x that read as a bevel nobody asked for.
+                RoundedRectangle(cornerRadius: V4.stripSegmentRadius)
+                    .strokeBorder(
+                        Self.color(tone).opacity(V4.stripRoomEdgeAlpha),
+                        lineWidth: V4.stripRoomEdgeWidth)
                 Rectangle()
                     .fill(Self.color(tone))
-                    .frame(height: V4.stripHeight * room)
+                    .frame(height: V4.stripFillHeight(room: room))
             }
         }
         .frame(maxWidth: .infinity)
@@ -166,16 +177,18 @@ private struct StripSegmentView: View {
 
     private var background: Color {
         switch kind {
-        case .room: return Tok.ink.opacity(V4.barTrackAlpha)
+        case .room: return V4.barTrack(colorScheme)
         case .outOfTokens: return Tok.spent.opacity(V4.stripSpentAlpha)
-        case .off: return Tok.mute.opacity(V4.stripOffAlpha)
+        case .off:
+            return Tok.mute.opacity(
+                colorScheme == .light ? V4.stripOffAlphaLight : V4.stripOffAlpha)
         }
     }
 
     /// The same colours a line's dot wears for the same state.
     private static func color(_ tone: StripSegmentTone) -> Color {
         switch tone {
-        case .ok: return Tok.ok
+        case .ok: return Tok.okFill
         case .near: return Tok.near
         case .bad: return Tok.spent
         case .info: return Tok.unmeasured

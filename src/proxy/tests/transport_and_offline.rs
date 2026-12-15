@@ -163,6 +163,118 @@ async fn transport_failure_retries_the_same_account_first() {
     );
 }
 
+/// An h2 server whose every response sends `"first "` at once and `"second"`
+/// only once `release` fires, so a test can hold streams open mid-body. Each
+/// connection's task is pushed onto the returned list, so a test can also kill
+/// the connection for real.
+async fn spawn_two_chunk_upstream() -> (
+    SocketAddr,
+    tokio::sync::watch::Sender<bool>,
+    Arc<std::sync::Mutex<Vec<tokio::task::AbortHandle>>>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (release, released) = tokio::sync::watch::channel(false);
+    let connections = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tasks = Arc::clone(&connections);
+    tokio::spawn(async move {
+        loop {
+            let Ok((sock, _)) = listener.accept().await else {
+                break;
+            };
+            let released = released.clone();
+            let task = tokio::spawn(async move {
+                let service = hyper::service::service_fn(
+                    move |_req: hyper::Request<hyper::body::Incoming>| {
+                        let released = released.clone();
+                        async move {
+                            let body = futures::stream::unfold(
+                                (0u8, released),
+                                |(step, mut released)| async move {
+                                    match step {
+                                        0 => Some((
+                                            Ok::<_, std::io::Error>(Bytes::from("first ")),
+                                            (1, released),
+                                        )),
+                                        1 => {
+                                            released.wait_for(|go| *go).await.ok()?;
+                                            Some((Ok(Bytes::from("second")), (2, released)))
+                                        }
+                                        _ => None,
+                                    }
+                                },
+                            );
+                            Ok::<_, Infallible>(hyper::Response::new(Body::from_stream(body)))
+                        }
+                    },
+                );
+                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+                    .serve_connection(hyper_util::rt::TokioIo::new(sock), service)
+                    .await
+                    .log_debug("serving a test connection");
+            });
+            tasks.lock().unwrap().push(task.abort_handle());
+        }
+    });
+    (addr, release, connections)
+}
+
+/// What `Manager::shared_upstream_pool` rests on, pinned against the hyper in
+/// the lockfile: dropping the LAST handle to a client, which is what retiring
+/// the shared client comes to once only in-flight sends hold it, does NOT
+/// reset the h2 streams still open on its connection. Two streams on one
+/// connection stand for two accounts' sends on the shared pool.
+///
+/// The positive control: the same reads fail when the server really does
+/// kill the connection mid-body, so these assertions can see a dead stream.
+#[tokio::test]
+async fn h2_streams_in_flight_outlive_the_client_that_opened_them() {
+    let read = |response: reqwest::Response| async move {
+        tokio::time::timeout(Duration::from_secs(5), response.text())
+            .await
+            .expect("the body read must finish, not hang")
+    };
+    let h2_client = || {
+        Arc::new(
+            crate::base::http_client::builder()
+                .http2_prior_knowledge()
+                .build()
+                .expect("client builds"),
+        )
+    };
+
+    let (addr, release, _) = spawn_two_chunk_upstream().await;
+    let url = format!("http://{addr}/v1/messages");
+    let client = h2_client();
+    let a = client.get(&url).send().await.expect("stream a opens");
+    let b = client.get(&url).send().await.expect("stream b opens");
+    assert_eq!(a.version(), reqwest::Version::HTTP_2);
+    drop(client);
+    release.send(true).expect("the server is listening");
+    assert_eq!(
+        read(a).await.expect("stream a completes"),
+        "first second",
+        "retiring the client must not cut a stream already in flight on it"
+    );
+    assert_eq!(
+        read(b).await.expect("stream b completes"),
+        "first second",
+        "nor the other account's stream sharing the connection"
+    );
+
+    let (addr, _hold, connections) = spawn_two_chunk_upstream().await;
+    let url = format!("http://{addr}/v1/messages");
+    let client = h2_client();
+    let a = client.get(&url).send().await.expect("stream a opens");
+    for connection in connections.lock().unwrap().iter() {
+        connection.abort();
+    }
+    assert!(
+        read(a).await.is_err(),
+        "positive control: a stream whose connection really died must fail its read"
+    );
+}
+
 /// Issue a real GET over cleartext HTTP/2 (prior knowledge, no TLS) and
 /// hand back the real `reqwest::Error`. Mirrors `transport_error_for` in
 /// `manager/mod.rs`'s tests: a hand-built stub would prove nothing about
@@ -299,7 +411,8 @@ fn each_client_recycle_logs_only_its_own_reason() {
         .with_ansi(false)
         .finish();
     tracing::subscriber::with_default(subscriber, || {
-        manager.recycle_client_after_reset(0);
+        let failed = manager.http_client(0).expect("account 0 exists");
+        manager.recycle_client_after_reset(0, &failed);
     });
     let reset_log = reset_log.contents();
     assert!(
@@ -352,7 +465,7 @@ async fn recycle_client_after_reset_swaps_the_arc_only_when_called() {
         classify_transport_failure(&reset),
         TransportFailureReason::StreamReset
     );
-    manager.recycle_client_after_reset(0);
+    manager.recycle_client_after_reset(0, &before);
     let after_reset = manager.http_client(0).expect("account 0 exists");
     assert!(
         !Arc::ptr_eq(&before, &after_reset),
@@ -779,6 +892,81 @@ fn the_offline_wait_bound_fits_the_attempt_budget() {
     assert!(
         (MAX_OFFLINE_WAITS_PER_REQUEST as usize) < max_attempts_for(1),
         "offline waits ({MAX_OFFLINE_WAITS_PER_REQUEST}) must not exhaust the attempt budget"
+    );
+}
+
+/// The classifier behind the background calls' one-shot answer. Each side is
+/// asserted: a classifier that called everything `OneShot` would strip the ladder
+/// from `/v1/messages`.
+#[test]
+fn retry_class_reads_background_calls_from_the_path() {
+    for path in [
+        "/api/event_logging/v2/batch",
+        "/api/event_logging/batch",
+        "/api/eval/sdk-00000000000000",
+    ] {
+        assert_eq!(RetryClass::of_path(path), RetryClass::OneShot, "{path}");
+    }
+    for path in [
+        "/v1/messages",
+        "/v1/messages/count_tokens",
+        "/api/oauth/profile",
+        // A segment boundary, not a string prefix.
+        "/api/evaluations",
+        "/api/event_logging_v3",
+        // Relayed, so the ladder never sees them; still not background here.
+        "/v1/code/sessions/cse_00000000/worker/heartbeat",
+    ] {
+        assert_eq!(RetryClass::of_path(path), RetryClass::Ladder, "{path}");
+    }
+}
+
+/// POST one bearer-less telemetry batch, the shape that reaches the pooled loop.
+async fn post_telemetry_batch(manager: Arc<Manager>) -> (u16, String) {
+    let resp = send_to_proxy(
+        app(manager),
+        client_json(
+            "/api/event_logging/v2/batch",
+            &serde_json::json!({"events": []}),
+        ),
+    )
+    .await;
+    let status = resp.status().as_u16();
+    (status, body_text(resp).await)
+}
+
+/// A telemetry batch whose connection dies is answered on that one attempt.
+/// `/v1/messages` on the same script retries the account and serves the 200
+/// (`transport_failure_retries_the_same_account_first`); a batch must not, so the
+/// upstream sees exactly one connection and the client the unknown-outcome 502.
+#[tokio::test]
+async fn a_telemetry_batch_is_not_retried_after_a_transport_failure() {
+    let (up_addr, connections) = spawn_counted_upstream(vec![None, Some(raw_200())]).await;
+    let manager = fleet(up_addr, &["a", "b"]);
+
+    let (status, body) = post_telemetry_batch(manager).await;
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        1,
+        "a background call gets one send; a second means it took the ladder: {body}"
+    );
+    assert_eq!(status, 502, "the first failure is the answer: {body}");
+}
+
+/// A telemetry batch on an offline machine answers the offline 503 at once,
+/// instead of holding its slot through [`MAX_OFFLINE_WAITS_PER_REQUEST`] waits of
+/// [`OFFLINE_WAIT_SECS`]. The body counts the resolver failures: `1` here, `4`
+/// had it waited.
+#[tokio::test]
+async fn a_telemetry_batch_does_not_wait_out_an_offline_resolver() {
+    let manager =
+        Manager::with_live_refresher(dummy_config(None, "http://offline-probe.invalid"), None);
+
+    let (status, body) = post_telemetry_batch(manager).await;
+    assert_eq!(status, 503, "still the offline answer: {body}");
+    assert!(
+        body.contains("on 1 attempt(s)"),
+        "one resolver failure and no wait: {body}"
     );
 }
 

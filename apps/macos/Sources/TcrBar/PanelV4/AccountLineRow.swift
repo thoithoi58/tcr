@@ -411,6 +411,7 @@ private struct LineDot: View {
 /// `.mbar`: a 32 pt track and its fill. An unmeasured window draws the empty
 /// track and no fill, the rule ``QuotaRow`` records for the card's bar.
 private struct LineBar: View {
+    @Environment(\.colorScheme) private var colorScheme
     let value: Double?
     let tint: QuotaBarTintSource
     /// The panel's one bar width (``AccountLineRow/barWidth``).
@@ -426,7 +427,7 @@ private struct LineBar: View {
     var body: some View {
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: V4.barRadius)
-                .fill(Tok.ink.opacity(V4.barTrackAlpha))
+                .fill(V4.barTrack(colorScheme))
             if let fill = tint.fillColor {
                 RoundedRectangle(cornerRadius: V4.barRadius)
                     .fill(fill)
@@ -451,7 +452,7 @@ private enum LineColor {
     /// The same kinds ``AccountsTabV4``'s tally dots colour, by the same rule.
     static func dot(_ account: Account) -> Color {
         switch FleetTally.Kind(account: account) {
-        case .ok: return Tok.ok
+        case .ok: return Tok.okFill
         case .near: return Tok.near
         case .spent, .needsRelogin, .rejected, .unreachable: return Tok.spent
         case .unmeasured: return Tok.unmeasured
