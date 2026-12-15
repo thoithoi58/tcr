@@ -104,7 +104,8 @@ impl ResponsesTranslator {
             "response.output_item.added" if d["item"]["type"] == "function_call" => {
                 self.open_tool(&d["item"], out);
             }
-            "response.output_text.delta" => {
+            // A refusal is shown as text, so the client reads Kiro's reason instead of nothing.
+            "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(text) = d["delta"].as_str().filter(|t| !t.is_empty()) {
                     self.close_tool(out);
                     let index = self.open_text(out);
@@ -145,6 +146,9 @@ impl ResponsesTranslator {
                 let r = &d["response"];
                 let stop = if self.saw_tool || r["status"] == "requires_action" {
                     "tool_use"
+                } else if r["incomplete_details"]["reason"] == "content_filter" {
+                    // Not `max_tokens`: Claude Code would retry a refusal as an output overflow.
+                    "refusal"
                 } else if kind == "response.incomplete" {
                     "max_tokens"
                 } else {
