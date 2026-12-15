@@ -301,6 +301,28 @@ fn an_incomplete_reply_stops_on_max_tokens() {
     assert_eq!(msg["content"][0]["text"], "partial");
 }
 
+/// Event names and fields from a captured Kiro refusal; the text is replaced.
+#[test]
+fn a_content_filter_refusal_stops_on_refusal_with_its_text() {
+    let wire = [
+        created(),
+        ev(
+            "response.content_part.added",
+            json!({"part":{"type":"refusal","refusal":""}}),
+        ),
+        ev("response.refusal.delta", json!({"delta":"cannot continue"})),
+        ev("response.refusal.done", json!({"refusal":"cannot continue"})),
+        ev(
+            "response.incomplete",
+            json!({"response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}),
+        ),
+    ]
+    .concat();
+    let msg = sse_to_message(&run_chunked(wire.as_bytes(), usize::MAX));
+    assert_eq!(msg["stop_reason"], "refusal");
+    assert_eq!(msg["content"][0]["text"], "cannot continue");
+}
+
 #[tokio::test]
 async fn translate_with_drives_the_responses_translator_to_the_end() {
     use futures::StreamExt as _;
