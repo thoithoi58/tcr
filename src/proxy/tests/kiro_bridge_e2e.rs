@@ -392,6 +392,46 @@ async fn server_tool_request_never_bridged() {
     assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
 }
 
+fn safeguards_body() -> String {
+    let mut body: Value = serde_json::from_str(&claude_body(false)).unwrap();
+    body["safeguards"] = serde_json::json!({});
+    body.to_string()
+}
+
+/// Auto mode's `safeguards` request is answered only by Anthropic, so a turn carrying it goes
+/// there while an Anthropic account is left, even though the Kiro row is ahead in priority.
+#[tokio::test]
+async fn safeguards_request_prefers_anthropic() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    let response = post(manager, "/v1/messages", &safeguards_body()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 0);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+}
+
+/// With every Anthropic account out, the same turn is bridged to Kiro rather than refused.
+#[tokio::test]
+async fn safeguards_request_falls_back_to_kiro_when_anthropic_is_exhausted() {
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true, false], true, 200_000);
+    manager.mark_rate_limited(1, 600);
+    let response = post(Arc::clone(&manager), "/v1/messages", &safeguards_body()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 1);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 0);
+
+    // A fleet with no Anthropic row at all bridges it too, never the "cannot bridge" 400.
+    let only_kiro = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let response = post(only_kiro, "/v1/messages", &safeguards_body()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 2);
+}
+
 #[tokio::test]
 async fn count_tokens_never_bridged() {
     let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(raw_200())]).await;

@@ -4542,10 +4542,21 @@ async fn handle_request(
     // the three: its first transport failure is its answer.
 
     let retry_class = RetryClass::of_path(&path);
-    let wants = Wants {
+    // An auto-mode turn Kiro could bridge is first asked of Anthropic alone, and widened to
+    // Kiro once no Anthropic account is left (`kiro_bridge::request::has_safeguards`).
+    let mut kiro_held_back =
+        provider_ask.claude_on_kiro.is_some() && kiro_bridge::request::has_safeguards(&body_bytes);
+    let mut wants = Wants {
         model: request_model.as_deref(),
         session_key,
-        provider: provider_ask,
+        provider: if kiro_held_back {
+            crate::base::provider::ProviderAsk {
+                claude_on_kiro: None,
+                ..provider_ask
+            }
+        } else {
+            provider_ask
+        },
         path: &path,
         target: amz_target,
         conn_key,
@@ -4556,6 +4567,11 @@ async fn handle_request(
         let now = OffsetDateTime::now_utc();
         let idx = if let Some(idx) = ladder.pick(&manager, wants, now) {
             idx
+        } else if kiro_held_back {
+            kiro_held_back = false;
+            wants.provider = provider_ask;
+            tracing::info!("auto-mode turn: no Anthropic account left, letting Kiro bridge it");
+            continue;
         } else {
             // A RESERVED group is strict: this request may only ever be
             // served by one of its members, so every answer below — the

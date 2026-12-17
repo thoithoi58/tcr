@@ -151,6 +151,20 @@ pub(crate) fn has_server_tool(body: &[u8]) -> bool {
     serde_json::from_slice::<Tools>(body).is_ok_and(|b| !b.tools.iter().all(is_custom))
 }
 
+/// Whether the body carries auto mode's `safeguards` request. Only Anthropic answers it: the
+/// bridge drops the field and its reply has no `safeguard_results`, so one bridged turn makes
+/// Claude Code fall back to its own billed classifier calls for the rest of the session
+/// (code.claude.com/docs/en/auto-mode-classifier-billing). Such a turn goes to Kiro only once
+/// no Anthropic account is left.
+pub(crate) fn has_safeguards(body: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Safeguards {
+        #[serde(default)]
+        safeguards: Option<Value>,
+    }
+    serde_json::from_slice::<Safeguards>(body).is_ok_and(|b| b.safeguards.is_some())
+}
+
 fn tool_specs(tools: &Value) -> Vec<Value> {
     let Some(tools) = tools.as_array() else {
         return Vec::new();
