@@ -21,7 +21,7 @@ enum PanelDrawCount {
     /// `FleetView.body` was evaluated.
     static func body() { counts.withLock { $0.bodies += 1 } }
 
-    /// `TallestTabLayout.sizeThatFits` ran, the layout that measures every tab.
+    /// `SelectedTabLayout.sizeThatFits` ran, the layout that measures every tab.
     static func layout() { counts.withLock { $0.layouts += 1 } }
 
     static var now: (bodies: Int, layouts: Int) { counts.withLock { $0 } }

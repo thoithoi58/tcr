@@ -1385,7 +1385,7 @@ enum RenderStates {
         }
         let closed = size()
         // Long enough to make the banner's tab the TALLEST tab. The panel is as
-        // tall as its tallest tab (`TallestTabLayout`, #514), so a banner on a
+        // tall as its selected tab (`SelectedTabLayout`), so a banner on a
         // shorter tab moves nothing and this positive control failed for a
         // reason that was not the banner: at 8 repeats `closed`, `polled` and
         // `reopened` all measured 664 pt, while the banner drew fine. 60 repeats

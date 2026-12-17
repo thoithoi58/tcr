@@ -4862,7 +4862,7 @@ extension View {
     /// height, and free to run down to the footer when the panel is taller.
     ///
     /// Every tab is measured at its ideal height and then drawn at the
-    /// tallest one's (`TallestTabLayout`), so the IDEAL is what sets the
+    /// selected one's (`SelectedTabLayout`), so the IDEAL is what sets the
     /// panel's height and it is unchanged:
     /// ``PanelHeight/viewportHeight(contentHeight:budget:)``. What changed is
     /// placement. A fixed height left a list with rows still to scroll to

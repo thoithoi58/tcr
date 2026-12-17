@@ -45,6 +45,15 @@ struct PanelV4<Summary: View, Content: View, Footer: View>: View {
     @ViewBuilder var content: (PanelTab) -> Content
     @ViewBuilder var footer: (PanelTab) -> Footer
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tab the panel's height is easing away from, and the one it last
+    /// settled on. See ``SelectedTabLayout`` for how the ease is driven.
+    @State private var resizeFrom: PanelTab?
+    @State private var lastTab: PanelTab?
+    /// Bumped by one per switch; `resizePhase` animates up to it.
+    @State private var resizeTarget: CGFloat = 0
+    @State private var resizePhase: CGFloat = 0
+
     var body: some View {
         // Before any `V4` token in the tree below is read. A `static var`
         // density token is evaluated during layout by views with no fleet in
@@ -97,10 +106,10 @@ struct PanelV4<Summary: View, Content: View, Footer: View>: View {
     /// the selected one visible (Gil, 2026-10-16: "can you make also it to not
     /// change the height?").
     ///
-    /// Each tab used to size the panel itself, so a switch resized the popover:
-    /// 498 pt on Accounts and 411 pt on Sessions for one fleet, measured from
-    /// the 1.2.4 renders. Now the height is the tallest tab's own, so nothing
-    /// a switch does can change it. Not the cap: each tab's list is still
+    /// The panel is the selected tab's own height (``SelectedTabLayout``), so a
+    /// switch resizes the popover, eased by ``SelectedTabLayout``. #514 had pinned it
+    /// at the tallest tab's, which left a short tab under a long empty band
+    /// that never went away. Not the cap: each tab's list is still
     /// clamped to the budget (`PanelHeight.listBudget`) and no further, so a
     /// two-account fleet stays a short panel (review finding 11).
     ///
@@ -130,7 +139,11 @@ struct PanelV4<Summary: View, Content: View, Footer: View>: View {
     /// the room a taller tab leaves, and moved its group boxes by two points
     /// (scenes 15 and 19).
     private var tabLayers: some View {
-        TallestTabLayout {
+        SelectedTabLayout(
+            selected: tabs.firstIndex(of: selected),
+            from: resizeFrom.flatMap { tabs.firstIndex(of: $0) },
+            phase: resizePhase, target: resizeTarget
+        ) {
             ForEach(tabs, id: \.self) { tab in
                 let shown = tab == selected
                 VStack(alignment: .leading, spacing: 0) {
@@ -143,6 +156,21 @@ struct PanelV4<Summary: View, Content: View, Footer: View>: View {
                 .allowsHitTesting(shown)
                 .accessibilityHidden(!shown)
                 .disabled(!shown)
+            }
+        }
+        .onAppear { lastTab = selected }
+        .onChange(of: selected) { tab in
+            // shortcut: a switch mid-ease starts from the last tab's full
+            // height, not the height on screen; fine for a 0.22 s ease.
+            resizeFrom = lastTab
+            lastTab = tab
+            resizeTarget += 1
+            // Only the height animates, and with no spring: the tab's content
+            // swaps at once and the panel's edge expands or collapses to it.
+            if reduceMotion {
+                resizePhase = resizeTarget
+            } else {
+                withAnimation(.easeInOut(duration: 0.22)) { resizePhase = resizeTarget }
             }
         }
     }
@@ -171,21 +199,39 @@ extension PanelTab {
 }
 
 /// Lays every child at the same origin and the same size: the width it is
-/// offered and the tallest child's own height
-/// (``PanelHeight/sharedTabHeight(_:)``).
+/// offered and the SELECTED child's own height, so the panel fits the tab on
+/// screen and shrinks back when you leave a tall one (owner, 2026-12-17; this
+/// reverses #514's tallest-tab height). `selected` is `nil` only if the
+/// selection is not among the tabs, and then the tallest child wins.
 ///
-/// A `ZStack` sizes to its tallest child too, but it does not hand that height
-/// back to the shorter ones, so their footers would sit at their own height
-/// instead of the panel's bottom. Here each child is measured at its ideal
-/// height and then placed with the shared one, which its spacer fills.
-struct TallestTabLayout: Layout {
+/// Every tab is still laid out under the selected one (see ``tabLayers``), so
+/// a switch fires no `onAppear`; only the height follows the selection.
+///
+/// A switch eases the height from the `from` tab's to the selected one's. The
+/// ease lives in LAYOUT, as `phase` (the animatable value) closing on
+/// `target`, because the popover takes its size from layout: a SwiftUI
+/// render-only animation would ease the content while the popover's frame
+/// jumped, which read as a bounce.
+struct SelectedTabLayout: Layout {
+    let selected: Int?
+    var from: Int? = nil
+    var phase: CGFloat = 0
+    var target: CGFloat = 0
+
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         PanelDrawCount.layout()
         let ideal = ProposedViewSize(width: proposal.width, height: nil)
-        let sizes = subviews.map { $0.sizeThatFits(ideal) }
+        let heights = subviews.map { $0.sizeThatFits(ideal).height }
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(ideal).width }.max() ?? 0
         return CGSize(
-            width: proposal.width ?? sizes.map(\.width).max() ?? 0,
-            height: PanelHeight.sharedTabHeight(sizes.map(\.height)))
+            width: width,
+            height: PanelHeight.tabHeight(
+                heights, selected: selected, from: from, progress: 1 - (target - phase)))
     }
 
     func placeSubviews(
