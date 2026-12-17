@@ -389,4 +389,15 @@ final class PanelHeightTests: XCTestCase {
         XCTAssertEqual(PanelHeight.sharedTabHeight(tabs), 184)
         XCTAssertLessThan(PanelHeight.sharedTabHeight(tabs), budget)
     }
+
+    func testThePanelTakesTheSelectedTabsHeightAndEasesBetweenThem() {
+        let tabs: [CGFloat] = [300, 600, 400]
+        XCTAssertEqual(PanelHeight.tabHeight(tabs, selected: 0, from: nil, progress: 0), 300)
+        XCTAssertEqual(PanelHeight.tabHeight(tabs, selected: 0, from: 1, progress: 0), 600)
+        XCTAssertEqual(PanelHeight.tabHeight(tabs, selected: 0, from: 1, progress: 0.5), 450)
+        XCTAssertEqual(PanelHeight.tabHeight(tabs, selected: 0, from: 1, progress: 1), 300)
+        XCTAssertEqual(
+            PanelHeight.tabHeight(tabs, selected: 0, from: 1, progress: 1.4), 300, "never overshoots")
+        XCTAssertEqual(PanelHeight.tabHeight(tabs, selected: nil, from: 0, progress: 1), 600)
+    }
 }

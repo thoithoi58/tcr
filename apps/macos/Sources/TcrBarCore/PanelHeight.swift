@@ -156,9 +156,9 @@ public enum PanelHeight {
     /// than the list's own tab asked for: its whole content, and never less
     /// than ``viewportHeight(contentHeight:budget:)``.
     ///
-    /// Every tab is drawn at the tallest tab's height
-    /// (``sharedTabHeight(_:)``), so on the Sessions and Tools tabs there is
-    /// often room under a list that the Accounts tab's taller summary made.
+    /// The panel is the selected tab's height (`SelectedTabLayout`), so this
+    /// room is rare now; it was common when every tab took the tallest tab's
+    /// height (``sharedTabHeight(_:)``, #514).
     /// The viewport's IDEAL height stays ``viewportHeight(contentHeight:budget:)``,
     /// which is what each tab is measured at and so what sets the panel's
     /// height; this is the ceiling it may stretch to when placed, so a list
@@ -196,8 +196,9 @@ public enum PanelHeight {
         return FilledList(list: list, occupied: list > viewport ? list + gap : list)
     }
 
-    /// The height every tab of the panel is drawn at: the tallest tab's own
-    /// height, so switching tabs never resizes the panel (Gil, 2026-10-16).
+    /// The tallest tab's own height. `SelectedTabLayout` falls back to it only
+    /// when the selection is not among the tabs; the panel otherwise takes
+    /// the selected tab's height (2026-12-17, reversing Gil's 2026-10-16 rule).
     ///
     /// Each height is a tab as it lays itself out, its list already clamped by
     /// ``viewportHeight(contentHeight:budget:)``, so the result is clamped
@@ -206,6 +207,22 @@ public enum PanelHeight {
     /// No tabs is no height.
     public static func sharedTabHeight(_ tabHeights: [CGFloat]) -> CGFloat {
         tabHeights.max() ?? 0
+    }
+
+    /// The panel's height during and after a tab switch: the `selected` tab's
+    /// own height, part-way from the `from` tab's while `progress` (clamped to
+    /// 0...1) is short of 1. No valid selection is the tallest tab's; no valid
+    /// `from` is no ease.
+    public static func tabHeight(
+        _ heights: [CGFloat], selected: Int?, from: Int?, progress: CGFloat
+    ) -> CGFloat {
+        guard let selected, heights.indices.contains(selected) else {
+            return sharedTabHeight(heights)
+        }
+        let to = heights[selected]
+        guard let from, heights.indices.contains(from) else { return to }
+        let t = min(max(progress, 0), 1)
+        return heights[from] + (to - heights[from]) * t
     }
 
     /// The grain every `GeometryReader` measurement this panel feeds into a
