@@ -6,6 +6,17 @@ import XCTest
 /// draws no window rows, and says its cap on the line, the card and the spoken label.
 final class MonthlyCreditsTests: XCTestCase {
 
+    /// The strip segment fills by the cap left, not whole: $96 of $118 used leaves ~19%.
+    func testCreditOnlySeatsStripSegmentFillsFromItsCapLeft() throws {
+        let seat = try claude([
+            "quotaWindows": [],
+            "monthlyCredits": ["used": 96.0, "limit": 118.0, "currency": "USD"],
+        ])
+        guard case .room(let room, _) = StripSegmentKind(seat)
+        else { return XCTFail("a read credit seat is a filled live segment") }
+        XCTAssertEqual(room, 1 - 96.0 / 118.0, accuracy: 1e-9)
+    }
+
     func testCreditOnlySeatIsMeasuredAndShowsItsMonthlyCap() throws {
         let seat = try claude([
             "quotaWindows": [],
