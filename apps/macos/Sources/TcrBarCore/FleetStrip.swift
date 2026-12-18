@@ -55,8 +55,9 @@ public enum StripSegmentKind: Equatable, Sendable {
     /// (``Account/reportedWindows``): its 5-hour room, or its week's on a plan with no
     /// 5-hour window, such as Codex Pro or Claude Ultra, whose 5-hour window does not
     /// exist rather than is not yet measured, so any 5-hour reading left on its row is
-    /// ignored. A plan that reports no window at all has nothing used, so it fills
-    /// whole, in its row's colour. One rule for both providers, in ``liveRoom(_:)``.
+    /// ignored. A plan that reports no window at all fills by its monthly credit cap left,
+    /// or whole without one, in its row's colour. One rule for both providers, in
+    /// ``liveRoom(_:)``.
     public init(_ account: Account) {
         switch FleetBand(account) {
         case .parked:
@@ -79,7 +80,11 @@ public enum StripSegmentKind: Equatable, Sendable {
     private static func liveRoom(_ account: Account) -> StripSegmentKind {
         guard account.hasQuotaEvidence else { return .off }
         let tone = StripSegmentTone(FleetTally.Kind(account: account))
-        if account.quotaWindows == [] { return .room(1, tone) }
+        if account.quotaWindows == [] {
+            // A credit-only Claude seat has no window but does have a cap: fill by what is left.
+            guard let c = account.monthlyCredits, c.limit > 0 else { return .room(1, tone) }
+            return .room(min(1, max(0, 1 - c.used / c.limit)), tone)
+        }
         let used: Double?
         if account.reportedWindows.first == .sevenDay {
             used = account.sevenDay
