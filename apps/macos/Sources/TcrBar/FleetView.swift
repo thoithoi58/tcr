@@ -611,6 +611,7 @@ struct FleetView: View {
             badges: v4Badges,
             onSelect: { selectedTab = $0 },
             onSettings: onSettings,
+            drawsOwnFrame: snapshotMode,
             accountCount: v4AccountCount,
             summary: { tab in v4Summary(tab) },
             content: { tab in v4Content(tab) },

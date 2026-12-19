@@ -34,6 +34,10 @@ struct PanelV4<Summary: View, Content: View, Footer: View>: View {
     let badges: [PanelTab: Int]
     let onSelect: (PanelTab) -> Void
     let onSettings: () -> Void
+    /// Draw the panel's own rounded border and clip. Off in the live popover, whose
+    /// frame already has its own (smaller) radius: both drew, and a crescent of the
+    /// popover's material showed between the two corners.
+    var drawsOwnFrame = true
     /// How many account rows this panel is about to draw, or `nil` on a
     /// not-a-fleet state. Recorded — not drawn — so the density tokens can
     /// resolve `PanelDensity.auto` (Gil, 2026-09-13: "make compact the default
@@ -75,31 +79,8 @@ struct PanelV4<Summary: View, Content: View, Footer: View>: View {
         .padding(.horizontal, V4.panelPaddingSide)
         .padding(.bottom, V4.panelPaddingBottom)
         .frame(width: V4.panelWidth)
-        .background(
-            RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous)
-                .fill(Tok.panel)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous)
-                .strokeBorder(Tok.cardLine, lineWidth: V4.panelBorderWidth)
-        )
-        .overlay(alignment: .top) {
-            // `border-top-color:rgba(255,255,255,.18)` — the lit edge that makes
-            // the panel read as a raised surface rather than a painted rectangle.
-            // Drawn as a clipped top segment rather than a second full border, so
-            // the sides keep the `line` colour the sheet gives them.
-            RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous)
-                .strokeBorder(
-                    Tok.panelTopEdge.opacity(V4.panelTopEdgeAlpha), lineWidth: V4.panelBorderWidth
-                )
-                .mask(
-                    LinearGradient(
-                        colors: [.black, .clear],
-                        startPoint: .top, endPoint: .bottom)
-                )
-                .allowsHitTesting(false)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous))
+        .background(Tok.panel)
+        .modifier(OwnFrame(on: drawsOwnFrame))
     }
 
     /// Every tab, one over the other, at the tallest one's height, with only
@@ -242,5 +223,39 @@ struct SelectedTabLayout: Layout {
                 at: bounds.origin, anchor: .topLeading,
                 proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
         }
+    }
+}
+
+/// The panel's rounded edge, for when nothing else frames it (the render harness).
+private struct OwnFrame: ViewModifier {
+    let on: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if on { framed(content) } else { content }
+    }
+
+    private func framed(_ content: Content) -> some View {
+        content
+            .overlay(
+                RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous)
+                    .strokeBorder(Tok.cardLine, lineWidth: V4.panelBorderWidth)
+            )
+            .overlay(alignment: .top) {
+                // `border-top-color:rgba(255,255,255,.18)` — the lit edge that makes
+                // the panel read as a raised surface rather than a painted rectangle.
+                // Drawn as a clipped top segment rather than a second full border, so
+                // the sides keep the `line` colour the sheet gives them.
+                RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous)
+                    .strokeBorder(
+                        Tok.panelTopEdge.opacity(V4.panelTopEdgeAlpha), lineWidth: V4.panelBorderWidth
+                    )
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .top, endPoint: .bottom)
+                    )
+                    .allowsHitTesting(false)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: V4.panelRadius, style: .continuous))
     }
 }
