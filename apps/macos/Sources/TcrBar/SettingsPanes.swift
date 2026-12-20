@@ -1010,7 +1010,7 @@ struct UpdatesSettingsPane: View {
                         .controlSize(.small)
                 }
                 readOnlyRow(
-                    "Check automatically", "Controlled by Sparkle's own default.",
+                    "Check automatically", "Once a day, against the newest GitHub release.",
                     key: SettingsRowBadge.checkAutomatically, sectionTiming: tcrBarSectionTiming)
             } header: {
                 SectionHeader(title: "TcrBar", timing: tcrBarSectionTiming)

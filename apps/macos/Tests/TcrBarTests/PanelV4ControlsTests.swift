@@ -287,19 +287,22 @@ final class PanelV4ControlsTests: XCTestCase {
     /// referenced only from the legacy `header`, which `v4Body` never draws —
     /// so an available update went unannounced on the shipped panel since the
     /// v4 migration (#248). This asserts the v4 tree now draws its own row,
-    /// with a button named "Update…" and no button when there is nothing to
-    /// report — the tap-through the render fixtures (`21-update-available`,
+    /// as one plain button whose label is the line itself (no separate
+    /// "Update…" button, which sat out of line with it) — the tap-through the render fixtures (`21-update-available`,
     /// `21b-update-failed`) cannot check, since `--render-states` proves
     /// pixels, not button titles.
     ///
     /// Source-reading, not ViewInspector, for the same reason every other
     /// test in this file is: `FleetView` is built from live controllers with
     /// no test doubles in this target.
-    func testTheUpdateRowDrawsAButtonWhenAvailableAndNothingWhenUpToDate() throws {
+    func testTheUpdateRowIsOneClickableLine() throws {
         let source = try panelSource("FleetView.swift")
         XCTAssertTrue(
-            source.contains("V4Button(title: \"Update…\", role: .normal)"),
-            "the v4 update row lost its Update… button")
+            source.contains("Button { updater.checkForUpdates() } label: {"),
+            "the v4 update line is no longer the control that checks")
+        XCTAssertFalse(
+            source.contains("V4Button(title: \"Update…\""),
+            "the separate Update… button is back beside the line")
         XCTAssertTrue(
             source.contains("updater.updateState.headerMessage"),
             "the v4 update row no longer shares UpdateState.headerMessage with "

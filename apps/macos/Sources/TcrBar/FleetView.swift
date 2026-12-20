@@ -909,22 +909,19 @@ struct FleetView: View {
                 if case .failed = updater.updateState { return true }
                 return false
             }()
-            HStack(alignment: .top, spacing: V4.buttonGap) {
+            // The line is the control in both states: it re-checks and opens the
+            // update alert. No "Update…" button — there is nothing to install, and
+            // a button beside the line sat out of line with it.
+            Button { updater.checkForUpdates() } label: {
                 Text(message)
-                    .font(V4.font(V4.muteSize))
-                    .foregroundStyle(isFailure ? Tok.spent : Tok.accent)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-                    // The failure line is the retry: no button next to a
-                    // sentence that already reads as an error, matching
-                    // ``updateStateLine``'s own tappable-text treatment.
-                    .onTapGesture { if isFailure { updater.checkForUpdates() } }
-                if !isFailure {
-                    Spacer(minLength: 0)
-                    V4Button(title: "Update…", role: .normal) { updater.checkForUpdates() }
-                }
             }
+            .buttonStyle(.plain)
+            .font(V4.font(V4.muteSize))
+            .foregroundStyle(isFailure ? Tok.spent : Tok.accent)
             .padding(.horizontal, V4.summaryPaddingSide)
             .padding(.bottom, V4.summaryPaddingBottom)
         }
@@ -986,7 +983,7 @@ struct FleetView: View {
                     isActive: visibleTab == .peers,
                     onOpenSettings: onSettings,
                     // The same act the menu bar item runs, off the same
-                    // `Updater` the header's own "Update…" button uses, so the
+                    // `Updater` the header's own update line uses, so the
                     // card cannot start a second kind of update check.
                     onCheckForUpdates: { updater.checkForUpdates() },
                     onFindingTurnedOn: onFindingTurnedOn)
@@ -1223,7 +1220,7 @@ struct FleetView: View {
 
     /// "Check for updates", the footer line's link beside the version (the
     /// footer mockup's option B). The same `Updater` as the menu bar item and
-    /// the "Update…" button, so the panel cannot start a second kind of update
+    /// the update line, so the panel cannot start a second kind of update
     /// check.
     private var updateCheckLink: PanelFooterLink {
         PanelFooterLink(
