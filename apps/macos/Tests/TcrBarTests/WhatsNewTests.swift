@@ -128,6 +128,25 @@ final class WhatsNewTests: XCTestCase {
         XCTAssertFalse(section.contains("curl something"))
     }
 
+    func testWithoutTheHeadingItKeepsOnlyWhatComesBeforeInstall() {
+        let generated = """
+            ### Bug fixes
+            - Fix the thing by @alice in https://github.com/alice/example/pull/19
+
+            **Full Changelog**: https://github.com/alice/example/compare/v1...v2
+
+            ## Install tcr 2.0.5
+
+            curl something
+            """
+        XCTAssertEqual(
+            WhatsNewMarkdown.parse(WhatsNewMarkdown.section("What's new", in: generated)),
+            [
+                .heading("Bug fixes"),
+                .bullet("Fix the thing ([#19](https://github.com/alice/example/pull/19))"),
+            ])
+    }
+
     func testSectionIsCaseInsensitiveAndFallsBackToWholeBody() {
         XCTAssertTrue(WhatsNewMarkdown.section("what's NEW", in: body).contains("Copy Access Token"))
         let plain = "just a line\n\n- and a bullet"
@@ -285,8 +304,8 @@ final class WhatsNewTests: XCTestCase {
             fetcher: FakeFetcher(.success(notes("## Install\n\ncurl"))), location: location,
             currentVersion: "0.2.34")
         await c.showOnDemand()
-        // No "What's new" heading → whole body → blocks exist, so notes show.
-        guard case .notes = c.state else { return XCTFail("expected notes, got \(c.state)") }
+        // No "What's new" heading and nothing before `## Install` → only installer boilerplate.
+        guard case .failed = c.state else { return XCTFail("expected failed, got \(c.state)") }
         let empty = WhatsNewController(
             store: WhatsNewStore(defaults: nil), fetcher: FakeFetcher(.success(notes(""))),
             location: location, currentVersion: "0.2.34")

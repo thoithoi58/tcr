@@ -260,11 +260,10 @@ enum RenderStates {
                 "henry10@example.com"
             ),
             // The row `v4UpdateRow` restored (FleetView.swift): an available
-            // update, drawn under the summary with the "Update…" button —
+            // update, drawn under the summary as one clickable line —
             // see ``updateState(for:)`` for how the `Updater` gets there.
             ("21-update-available", .loaded(fleet(healthyJSON)), false, nil),
-            // Same row, the failure branch — the reason in place of the
-            // button, and no button at all.
+            // Same row, the failure branch — the reason, in red.
             ("21b-update-failed", .loaded(fleet(healthyJSON)), false, nil),
             // The Accounts tab's no-requests banner
             // (`FleetView.noRequestsBanner`, `NoRequestsBanner`). A live

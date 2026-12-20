@@ -1,6 +1,6 @@
 import Foundation
 
-/// What Sparkle's last update check actually found — not a `Bool`, because
+/// What the last update check actually found (`Updater`, against GitHub releases) — not a `Bool`, because
 /// this codebase's whole idiom is that "no" and "don't know" are different
 /// facts. `.unknown` is the honest value before any check has completed;
 /// rendering that as "up to date" would be the same class of lie as an

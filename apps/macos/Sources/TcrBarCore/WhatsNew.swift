@@ -118,11 +118,13 @@ public struct ReleaseFeedLocation: Equatable, Sendable {
         self.repo = repo
     }
 
-    /// `nil` for anything that is not `https://github.com/<owner>/<repo>/…`.
+    /// `nil` for anything that is not `https://github.com/<owner>/<repo>/…` or
+    /// `https://raw.githubusercontent.com/<owner>/<repo>/…` (the gh-pages feed
+    /// `build-tcrbar.sh` writes now).
     public static func parse(feedURL: String) -> ReleaseFeedLocation? {
         guard let url = URL(string: feedURL),
             url.scheme == "https",
-            url.host?.lowercased() == "github.com"
+            ["github.com", "raw.githubusercontent.com"].contains(url.host?.lowercased() ?? "")
         else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count >= 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
@@ -141,6 +143,11 @@ public struct ReleaseFeedLocation: Equatable, Sendable {
     /// The API endpoint for one release by tag.
     public func releaseAPIURL(tag: String) -> URL? {
         URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/tags/\(tag)")
+    }
+
+    /// The newest published, non-prerelease release.
+    public var latestReleaseAPIURL: URL? {
+        URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")
     }
 
     /// The page a human reads for the same release.
@@ -164,18 +171,18 @@ public enum WhatsNewMarkdown {
     }
 
     /// The body of the `## <heading>` section — up to the next `## ` line —
-    /// or the whole body when no such heading exists. Case-insensitive on the
-    /// heading text, since "What's new" and "What's New" have both been typed.
+    /// or, when no such heading exists, everything before the first `## `
+    /// line: GitHub's generated notes come first and cargo-dist appends
+    /// `## Install …` / `## Download …` (a script, a checksum table) after them.
+    /// Case-insensitive on the heading text, since "What's new" and
+    /// "What's New" have both been typed.
     public static func section(_ heading: String, in body: String) -> String {
         let lines = body.components(separatedBy: .newlines)
         let wanted = heading.lowercased()
-        guard
-            let start = lines.firstIndex(where: {
-                headingText(of: $0)?.lowercased() == wanted
-            })
-        else { return body }
+        let start =
+            lines.firstIndex(where: { headingText(of: $0)?.lowercased() == wanted }).map { $0 + 1 } ?? 0
         var out: [String] = []
-        for line in lines[(start + 1)...] {
+        for line in lines[start...] {
             if headingText(of: line) != nil { break }
             out.append(line)
         }
@@ -211,13 +218,26 @@ public enum WhatsNewMarkdown {
                 blocks.append(.heading(heading))
             } else if let bullet = bulletText(of: line) {
                 flush()
-                blocks.append(.bullet(bullet))
+                blocks.append(.bullet(shortenPullRequestCredit(bullet)))
+            } else if line.hasPrefix("**Full Changelog**") {
+                // The window's own "Open on GitHub" link already goes there.
+                flush()
             } else {
                 paragraph.append(line)
             }
         }
         flush()
         return blocks
+    }
+
+    /// GitHub's generated `Fix X by @alice in https://github.com/o/r/pull/19`
+    /// → `Fix X ([#19](https://github.com/o/r/pull/19))`. Anything else is unchanged.
+    static func shortenPullRequestCredit(_ text: String) -> String {
+        guard
+            let match = text.firstMatch(
+                of: #/\s+by @\S+ in (https://github\.com/\S+/pull/(\d+))$/#)
+        else { return text }
+        return String(text[..<match.range.lowerBound]) + " ([#\(match.2)](\(match.1)))"
     }
 
     /// `#`…`######` followed by a space. `#186` has no space, so it is text.
