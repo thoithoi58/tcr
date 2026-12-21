@@ -90,7 +90,7 @@ where
     }
     impl Drop for Flush {
         fn drop(&mut self) {
-            let buf = self.buf.lock().map(|b| b.clone()).unwrap_or_default();
+            let buf = self.buf.lock().map_or_default(|b| b.clone());
             write(&self.dir, &self.prefix, self.name, &buf);
         }
     }
@@ -103,10 +103,10 @@ where
     };
     s.map(move |item| {
         let _keep = &flush;
-        if let Ok(chunk) = &item {
-            if let Ok(mut b) = buf.lock() {
-                b.extend_from_slice(chunk);
-            }
+        if let Ok(chunk) = &item
+            && let Ok(mut b) = buf.lock()
+        {
+            b.extend_from_slice(chunk);
         }
         item
     })
