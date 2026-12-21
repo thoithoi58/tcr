@@ -36,10 +36,14 @@ A `tcr` server may be serving real traffic on `127.0.0.1:3456`, with client sess
   default is now ON. Read the log line the server prints at boot rather than assuming either outcome.
 - **You cannot replace `/Applications/TcrBar.app` while the proxy is running.** TcrBar resolves the
   *bundled* `tcr` ahead of `PATH` (`TcrTool.swift:69-82`) and supervises it as a child, so
-  `Contents/MacOS/tcr` is an executing image inside the very bundle being swapped. Finder and Sparkle
-  both refuse with "the item TcrBar is in use". Quitting TcrBar clears it — `applicationWillTerminate`
-  stops the child — which is why every TcrBar update also restarts the proxy and spends the
-  cold-prefix cost above. Plan the update for a quiet moment; it is not a free background operation.
+  `Contents/MacOS/tcr` is an executing image inside the very bundle being swapped. Finder refuses
+  with "the item TcrBar is in use". Quitting TcrBar clears it — `applicationWillTerminate` stops the
+  child — which is why every TcrBar rebuild (`apps/macos/scripts/install.sh` quits it first) also
+  restarts the proxy and spends the cold-prefix cost above. Plan it for a quiet moment; it is not a
+  free background operation.
+- **Releases carry no binaries.** A `v*` tag makes `.github/workflows/release.yml` publish a GitHub
+  Release holding only GitHub's own source archives and grouped notes; nothing is built, signed or
+  uploaded. Every install, CLI and TcrBar alike, is built from source.
 - **`cargo build --release` is safe while it is running.** Cargo writes a new file and renames, so the
   live process keeps its own inode and its own bytes (measured 2026-08-07, N=5 — a fresh `exec` during
   the build exits 0). **Placing** a binary is the unsafe part: never `cp`, always
@@ -76,11 +80,10 @@ A `tcr` server may be serving real traffic on `127.0.0.1:3456`, with client sess
 - Branch **before** you start editing. `git switch -c` carries uncommitted work onto the new branch,
   which is what you want; a *worktree* created after the fact does not — it branches from `HEAD`
   without those changes, and any shared file (`Cargo.toml`) blocks a clean move afterwards.
-- `main` requires a pull request and **four** passing checks: `ci`, `audit`, `macos` and `plan`. It
+- `main` requires a pull request and **two** passing checks: `ci` and `audit`. It
   does **not** require an approving review — `required_approving_review_count` is `0`, so the gate is
-  the checks, not a reviewer, and there is no one to wait for. `plan` is the one that gets missed: it
-  is a job in `release.yml` (cargo-dist's `dist plan`, which runs on `pull_request`), *not* in
-  `ci.yml`, so reading the CI workflow alone will never turn it up. Protection is `strict`, so each
+  the checks, not a reviewer, and there is no one to wait for. CI runs on Linux only: there is no
+  macOS job, so `#[cfg(target_os = "macos")]` code and the Swift app are checked locally. Protection is `strict`, so each
   merge leaves every other open PR behind and needing an update before it can land. An admin
   bypass exists and is a deliberate decision, never a shortcut. The CI job table and how a bypass
   shows up in the push output are in [`CONTRIBUTING.md`](CONTRIBUTING.md) § "Pull requests and CI".

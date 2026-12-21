@@ -21,11 +21,11 @@ env:
 
 jobs:
   # Decide ONCE whether this change can possibly affect a build or a test, so the
-  # four expensive jobs below can sit out a change that only edits prose. `ci`
+  # expensive jobs below can sit out a change that only edits prose. `ci`
   # sits out only its build and test steps: its secret scan runs on every change.
   #
-  # Measured on #341, nine lines of apps/macos/appcast.xml: macos 294s, ci 179s,
-  # tsan 122s, miri 88s, 715 seconds total, on a file nothing compiles.
+  # Measured on #341, nine lines of apps/macos/appcast.xml: macos 294s (since
+  # removed), ci 179s, tsan 122s, miri 88s, 715 seconds total, on a file nothing compiles.
   #
   # The rule lives in .github/scripts/changed-is-inert.sh rather than in a `paths:` block
   # here, for two reasons. A `paths:` filter at the `on:` level makes the whole
@@ -38,7 +38,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       inert: ${{ steps.classify.outputs.inert }}
-      tailnet: ${{ steps.classify.outputs.tailnet }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,44 +55,20 @@ jobs:
           # says `code` for source before trusting it to say `inert` for prose.
           .github/scripts/changed-is-inert.sh --self-check
 
-          # Whether the opt-in tailnet-node job runs: a changed file that mentions
-          # the feature, or the manifest, the lockfile or this workflow. Decided
-          # on pushes to main too, so a release waiting on `macos` does not pay
-          # for it either. With no base to diff against, it runs.
-          tailnet_for() {
-            if printf '%s\n' "$1" | grep -qxE 'Cargo\.toml|Cargo\.lock|\.github/workflows/ci\.yml'; then
-              echo true; return
-            fi
-            for f in $1; do
-              if [ -f "$f" ] && grep -qE 'tailnet-node|tailnet_node' "$f"; then echo true; return; fi
-            done
-            echo false
-          }
-
           if [ -z "${BASE_SHA}" ]; then
-            echo "not a pull request (push to main) — running everything but the opt-in tailnet job."
+            echo "not a pull request (push to main) — running everything."
             echo "inert=false" >>"${GITHUB_OUTPUT}"
-            if [ -z "${BEFORE_SHA}" ] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-              echo "tailnet=true" >>"${GITHUB_OUTPUT}"
-            else
-              tailnet="$(tailnet_for "$(git diff --name-only "${BEFORE_SHA}...HEAD")")"
-              echo "tailnet: ${tailnet}"
-              echo "tailnet=${tailnet}" >>"${GITHUB_OUTPUT}"
-            fi
             exit 0
           fi
 
           paths="$(git diff --name-only "${BASE_SHA}...HEAD")"
-          tailnet="$(tailnet_for "${paths}")"
-          echo "tailnet: ${tailnet}"
-          echo "tailnet=${tailnet}" >>"${GITHUB_OUTPUT}"
           echo "changed paths:"
           printf '%s\n' "${paths}" | sed 's/^/  /'
 
           verdict="$(printf '%s\n' "${paths}" | .github/scripts/changed-is-inert.sh)"
           echo "verdict: ${verdict}"
           if [ "${verdict}" = "inert" ]; then
-            echo "nothing here can affect a build; ci runs only its secret scan, macos, tsan and miri will skip."
+            echo "nothing here can affect a build; ci runs only its secret scan, tsan and miri will skip."
             echo "inert=true" >>"${GITHUB_OUTPUT}"
           else
             echo "inert=false" >>"${GITHUB_OUTPUT}"
@@ -196,8 +171,8 @@ jobs:
       # dependency set that was reviewed — important for an auth-handling proxy.
       # --workspace: the root is a package as well as the workspace, so without
       # it clippy lints `tcr` alone and none of `crates/*`. The macOS half of
-      # every `#[cfg(target_os = "macos")]` block is compiled out here; the
-      # `macos` job runs the same command to lint it.
+      # every `#[cfg(target_os = "macos")]` block is compiled out here; CI has
+      # no macOS runner, so lint it locally on a Mac.
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -207,13 +182,9 @@ jobs:
       # fires only when a token SOURCE is staged, skips silently without
       # python3, and yields to --no-verify.
       #
-      # It lives on Linux and not in `macos` even though the palette is the
-      # app's: the script is stdlib-only Python and reads the geometry scale out
-      # of Tokens.swift as TEXT, so it needs no Swift toolchain. Putting it on
-      # the macOS runner would spend minutes billed at a multiple of Linux to
-      # answer a question Linux can answer — the same rule the `macos` job's own
-      # comment states. `ci` waits on this job, so the gate blocks a merge
-      # either way.
+      # The script is stdlib-only Python and reads the geometry scale out of
+      # Tokens.swift as TEXT, so it needs no Swift toolchain. `ci` waits on this
+      # job, so the gate blocks a merge.
       #
       # Emitting to a scratch dir and diffing catches the second half: a palette
       # edit that passes contrast but was never regenerated leaves the checked-in
@@ -308,7 +279,7 @@ jobs:
       - name: Build (release)
         run: cargo build --release --locked
 
-  # The required check. Unlike macos, tsan and miri, this job carries no inert
+  # The required check. Unlike tsan and miri, this job carries no inert
   # condition of its own: a docs-only change still runs it, because of the
   # scan. A token pasted into a README is the likeliest leak this repository
   # has, and a README edit is exactly the change the inert rule skips. A
@@ -406,203 +377,6 @@ jobs:
             [ "$r" = "$want" ] || exit 1
           done
 
-  # The only job on a macOS runner, and the only place any Swift is compiled.
-  # Before this existed the app's Swift tests had never run in CI at all, so a
-  # Rust-side change could silently break TcrBar with every check green.
-  #
-  # Re-runs clippy but not fmt. Formatting is platform-independent and already
-  # gated by `ci`; clippy is not, because it lints only the code that compiles
-  # for the runner's OS, and the XPC client and listener, the helper's `mod
-  # helper` and the macOS half of the fan identity exist only on macOS. macOS
-  # runner minutes are billed at a multiple of Linux, so this job runs only
-  # what Linux cannot answer.
-  # ── macos ───────────────────────────────────────────────────────────────
-  # Only what a Linux runner cannot answer, on macOS runners that run side by
-  # side. As one serial job this took 16 to 18 minutes, and every merge and
-  # `ship-release.sh` waited on it: 8 of those minutes re-ran the whole Rust
-  # suite `ci` already runs on Linux, and 4.75 built an opt-in feature for 24
-  # tests that take one second. Now each job carries only its macOS reason, and
-  # the wall time is the slowest of them. The `macos` job at the end is the one
-  # branch protection and ship-release.sh name; it passes only when every job
-  # it waits on passed or, for the opt-in tailnet job alone, was skipped.
-  macos-test:
-    name: macos-test
-    needs: changes
-    if: needs.changes.outputs.inert != 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.100.0
-
-      - name: Toolchain version
-        run: rustc -V && cargo -V
-
-      # Auto-keys on runner OS and job id as well as Cargo.lock, so each macOS
-      # job keeps its own target cache.
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # The modules whose behaviour differs on macOS, and only those: the rest of
-      # the suite is platform-neutral and `ci` runs it on Linux. singleton shells
-      # out to `ps`/`lsof` (BSD flags, other columns); update places a binary by
-      # rename(2); fan, fan_probe and the four fan crates drive Apple's SMC;
-      # handoff, claude_code_login and peer::reach carry
-      # `#[cfg(target_os = "macos")]` paths. `--lib` builds one test binary
-      # instead of every integration target, which is most of the time saved.
-      # A module that gains macOS-only behaviour joins this filter list.
-      - name: Test (rust, macOS-specific modules)
-        run: |
-          cargo test --locked -p tcr --lib -- \
-            singleton:: update:: fan:: fan_probe:: handoff:: claude_code_login:: peer::reach::
-          cargo test --locked -p tcr-fan -p tcr-smc -p tcr-fdpass -p tcr-fan-helper
-
-  macos-clippy:
-    name: macos-clippy
-    needs: changes
-    if: needs.changes.outputs.inert != 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.100.0
-        with:
-          components: clippy
-
-      - name: Toolchain version
-        run: rustc -V && cargo -V && cargo clippy -V
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # The same command as `ci`'s Clippy step, here for the code that step
-      # never compiles: everything under `#[cfg(target_os = "macos")]`.
-      - name: Clippy (macOS-only code)
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  # tcr's own tailnet node (`src/peer/reach/tailnet/node.rs`) compiles only with the
-  # `tailnet-node` feature on Apple silicon, which no release build turns on.
-  # It runs only when the change touches a file that mentions the feature, or
-  # Cargo.toml, Cargo.lock or this workflow (the `changes` job decides), so the
-  # adapter cannot rot unseen and the other changes do not pay ~5 minutes for it.
-  macos-tailnet:
-    name: macos-tailnet
-    needs: changes
-    if: needs.changes.outputs.inert != 'true' && needs.changes.outputs.tailnet == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.100.0
-        with:
-          components: clippy
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Clippy (tailnet-node feature)
-        run: cargo clippy --workspace --all-targets --locked --features tailnet-node -- -D warnings
-
-      # The one test that touches the real library (keys tcr mints read back
-      # into the library's type) runs only with the feature.
-      - name: Test (tailnet-node feature)
-        run: "cargo test --locked --features tailnet-node --lib peer::reach::tailnet::node::"
-
-  macos-swift:
-    name: macos-swift
-    needs: changes
-    if: needs.changes.outputs.inert != 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      # Recorded so a runner-image bump that changes the Swift language mode is
-      # attributable from the log rather than looking like a source regression.
-      - name: Swift toolchain version
-        run: swift --version
-
-      # The Swift half of the `Format` job above. It lives here and not in `ci`
-      # because swift-format ships inside the Xcode toolchain, which only the
-      # macOS runner has.
-      #
-      # Resolved through xcrun rather than assumed on PATH: the toolchain binary
-      # is not on a bare runner's PATH, and a bare `swift-format` would resolve
-      # to whatever a future image happens to install instead.
-      #
-      # Scope is TcrBarCore + Tests, not all of Sources: Sources/TcrBar has a
-      # large change in flight and is swept in a follow-up, at which point this
-      # widens to `apps/macos/Sources`.
-      - name: Format (swift)
-        run: |
-          swift_format="$(xcrun --find swift-format)"
-          "$swift_format" --version
-          "$swift_format" lint --strict -r apps/macos/Sources/TcrBarCore apps/macos/Tests
-
-      # No SwiftPM cache: the package declares zero external dependencies, so
-      # there is nothing to fetch, and .build artifacts key on the toolchain
-      # and every source file — it would miss on essentially every run.
-      - name: Build (swift)
-        working-directory: apps/macos
-        run: swift build
-
-      # Reads tests/fixtures/status-contract.json by walking up from #filePath,
-      # so it also proves the repo-relative fixture resolves on a clean checkout.
-      - name: Test (swift)
-        working-directory: apps/macos
-        run: swift test
-
-      # install.sh's TcrBar step (step 2) needs hdiutil and codesign, so this
-      # is the only runner that can prove it: runs install.sh through `sh` on
-      # stdin from an empty directory, the exact shape of the README's
-      # `curl … | sh`, with a local http server standing in for
-      # github.com/api.github.com/raw.githubusercontent.com. See the script's
-      # own header for why that shape matters — `bash install.sh` cannot
-      # reproduce the bug it guards against.
-      - name: Test (install.sh)
-        run: scripts/test-install-sh.sh
-
-      # release-tcrbar.sh's upload step against a stub `gh`: the appcast-guard race, the
-      # read-backs, and the TcrBar.dmg copy the site's Download button links to.
-      - name: Test (release upload)
-        run: apps/macos/scripts/release-upload-race-fixture-test.sh
-
-  # The required check. Skipped when the change is inert, like the jobs above
-  # (a skipped required check counts as passed, as the single job's did).
-  # macos-test, macos-clippy and macos-swift must succeed; macos-tailnet must
-  # succeed or have been skipped by its own gate. Anything else fails it,
-  # cancelled included.
-  macos:
-    name: macos
-    needs: [changes, macos-test, macos-clippy, macos-tailnet, macos-swift]
-    if: always() && needs.changes.outputs.inert != 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Every macOS job passed
-        env:
-          CHANGES: ${{ needs.changes.result }}
-          TEST: ${{ needs.macos-test.result }}
-          CLIPPY: ${{ needs.macos-clippy.result }}
-          TAILNET: ${{ needs.macos-tailnet.result }}
-          SWIFT: ${{ needs.macos-swift.result }}
-        run: |
-          echo "changes=$CHANGES macos-test=$TEST macos-clippy=$CLIPPY macos-tailnet=$TAILNET macos-swift=$SWIFT"
-          [ "$CHANGES" = success ] && [ "$TEST" = success ] && [ "$CLIPPY" = success ] && [ "$SWIFT" = success ] \
-            && { [ "$TAILNET" = success ] || [ "$TAILNET" = skipped ]; }
-
   audit:
     name: audit
     runs-on: ubuntu-latest
@@ -632,7 +406,7 @@ jobs:
   #
   # NOT wired into branch protection by this change — see the PR body. A
   # non-required check is advisory only; it must be added to the required
-  # checks list (alongside ci, audit, macos) to actually block a merge.
+  # checks list (alongside ci, audit) to actually block a merge.
   release-version:
     name: release-version
     runs-on: ubuntu-latest
