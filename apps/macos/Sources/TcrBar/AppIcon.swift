@@ -11,7 +11,7 @@ import Foundation
 ///
 /// ## What it means
 ///
-/// The site's mark (`docs/site/mark.svg`, in its own units): a radial quota chart. Eight rays round
+/// The site's mark (the former `docs/site/mark.svg`, in its own units): a radial quota chart. Eight rays round
 /// a hub, one per account, each as long as that account's quota left, in the
 /// panel's ready green, near amber and spent red, over dim full-length tracks.
 /// The white hub is the proxy. The tracks and the hub are what keep it from
