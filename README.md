@@ -21,7 +21,7 @@ you what the Claude traffic would have cost.
 [![Build TcrBar for macOS](https://img.shields.io/badge/Build-TcrBar%20for%20macOS-blue?style=for-the-badge)](#build-tcrbar-yourself)
 [![Install the CLI](https://img.shields.io/badge/Install-the%20CLI-lightgrey?style=for-the-badge)](#install)
 
-<sub>TcrBar is built from source; the release page carries the CLI only</sub>
+<sub>Everything is built from source; releases carry only the source code</sub>
 
 <img src="assets/tcrbar-panel-healthy.png" alt="TcrBar menu-bar panel showing a healthy pool of accounts" width="400">
 
@@ -47,17 +47,12 @@ you what the Claude traffic would have cost.
 
 | Platform | `tcr` CLI | TcrBar menu-bar app |
 |---|---|---|
-| macOS, Apple silicon | prebuilt | [build it yourself](#build-tcrbar-yourself) |
-| macOS, Intel | build from source | [build it yourself](#build-tcrbar-yourself) |
+| macOS | build from source | [build it yourself](#build-tcrbar-yourself) |
 | Linux, anything else | build from source | no |
 
-**Prebuilt CLI** (Apple silicon only):
-
-```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/thoithoi58/tcr/main/install.sh | sh
-```
-
-**From source** (Rust 1.100+; `rust-toolchain.toml` pins the version and rustup fetches it). Use the
+There are no prebuilt binaries: a [release](https://github.com/thoithoi58/tcr/releases) is the
+source code at its tag, as a zip or tarball. Build from a clone or an unpacked release
+(Rust 1.100+; `rust-toolchain.toml` pins the version and rustup fetches it). Use the
 script, not `cp`: [macOS kills a running `tcr` that `cp` overwrites](CONTRIBUTING.md#installing-it-onto-your-path).
 
 ```sh
@@ -88,25 +83,18 @@ Pick one (both refuse to overwrite an existing `claude` alias, function or base 
 - `tcr setup claude-settings` sets one key in `~/.claude/settings.json`, so every launch goes
   through tcr, but `claude` cannot reach Anthropic while tcr is stopped.
 
-### Verify a download
+### Verify what you build
 
-Get `tcr` only from this repository's [release page](https://github.com/thoithoi58/tcr/releases)
-or `install.sh` above, because it will hold your account tokens. Each CLI archive has a `.sha256`
-file beside it:
-
-```sh
-shasum -a 256 -c tcr-aarch64-apple-darwin.tar.xz.sha256
-```
-
-This fork publishes no TcrBar download: one you build yourself is signed with your own certificate,
-or ad hoc, and is not notarized. The commands that check a signed build, and what the checksum
-does not prove, are in
+Get the source only from this repository or its [release page](https://github.com/thoithoi58/tcr/releases),
+because the `tcr` you build will hold your account tokens. Releases carry no binaries, so there is
+no checksum to compare: what you run is what you built. A TcrBar you build is signed with your own
+certificate, or ad hoc, and is not notarized. The commands that check a signed build are in
 [`docs/architecture.md`](docs/architecture.md#verifying-a-download).
 
 ### Uninstall
 
-Stop the proxy, then delete the binary: `~/.cargo/bin/tcr` if you used either installer, or
-`~/.local/bin/tcr` if you used `scripts/install-cli.sh`. On macOS,
+Stop the proxy, then delete the binary: `~/.local/bin/tcr` (or `~/.cargo/bin/tcr`
+if an older install script put it there). On macOS,
 `apps/macos/scripts/uninstall.sh` removes TcrBar and its login item.
 
 Nothing deletes your data for you. `~/.config/tcr.json` holds working credentials for every
@@ -300,11 +288,11 @@ learned it for that account; until then the spot stays empty rather than showing
 enforces that window as well as showing it: a request for that model skips an account that has
 used it up, and requests for any other model ignore it. The header and each card show the spend
 figures, and the footer holds a keep-awake switch, Check for updates and Quit. TcrBar can also run
-the proxy for you, keep the Mac awake while it does, and update itself through
-[Sparkle](https://sparkle-project.org).
+the proxy for you, keep the Mac awake while it does, and tell you when a newer GitHub release is
+out; you update by rebuilding.
 
-Install it from the [latest release](https://github.com/thoithoi58/tcr/releases/latest), or run
-`tcr ui`. To build it from this repo, run `apps/macos/scripts/install.sh`. How releases are made is in [`docs/RELEASING.md`](docs/RELEASING.md).
+Build and install it with `apps/macos/scripts/install.sh` ([details](#build-tcrbar-yourself)), or
+run `tcr ui`. How releases are made is in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 The panel never shows a blank list. It tells four cases apart, because each needs a different
 response: `tcr` is missing, a poll is failing, the pool is empty, or no proxy is running and the
@@ -439,8 +427,8 @@ conversation already on that account moves once, and pays one cache rebuild.
 <details>
 <summary><b>Does it run on Linux, and with API keys?</b></summary>
 
-The `tcr` CLI and terminal dashboard run on Linux when built from source; prebuilt releases are for
-Apple silicon Macs only. TcrBar, the menu-bar app, is macOS only. Accounts are Claude
+The `tcr` CLI and terminal dashboard run on Linux as well as macOS; both are built from source, as
+there are no prebuilt releases. TcrBar, the menu-bar app, is macOS only. Accounts are Claude
 subscriptions logged in through the browser, ChatGPT logins for Codex, signed in with
 `tcr login --codex` or imported with `tcr login --from-codex`, or Kiro logins imported with
 `tcr login --from-kiro`

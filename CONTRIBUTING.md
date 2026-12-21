@@ -168,10 +168,10 @@ version that has already been tagged and released. It is self-clearing: bump the
 
 ## Pull requests and CI
 
-`main` is protected. Changes land through a pull request with four passing checks: `ci`, `audit`,
-`macos` and `plan`. No approving review is required (`required_approving_review_count` is `0`) — the
-checks are the whole gate. `plan` is the easy one to overlook, because it lives in `release.yml`
-(cargo-dist's `dist plan`, triggered on `pull_request`) rather than in `ci.yml`. Protection is
+`main` is protected. Changes land through a pull request with two passing checks: `ci` and
+`audit`. No approving review is required (`required_approving_review_count` is `0`) — the checks are
+the whole gate. CI runs on Linux only; there is no macOS job, so `#[cfg(target_os = "macos")]` code
+and the Swift app are checked locally. Protection is
 `strict`, so every merge puts every other open PR behind `main` until it is updated. An admin bypass exists; using it is a deliberate decision and GitHub records it
 as `Bypassed rule violations` in the push output. Read that output, because a push can succeed *and*
 have bypassed the rules.
@@ -193,25 +193,22 @@ request is a request that someone merge them, and merging is the only step that 
 for a maintainer to approve them, because a pull request otherwise executes an unreviewed
 contributor's code on this repository's runners the moment it is opened. So expect the checks to sit
 unstarted after you open the pull request; that is the configured behaviour and not a broken
-pipeline. When they do run, they get a read-only token and no repository secrets, which is why
-`release-app.yml` — the workflow holding the signing and notarization credentials — is triggered by
-tags alone and can never be reached from a pull request.
+pipeline. When they do run, they get a read-only token and no repository secrets.
 
-`.github/workflows/ci.yml` defines five jobs:
+`.github/workflows/ci.yml` defines four jobs, all on Linux:
 
 | Job | Runner | What it runs |
 | --- | --- | --- |
 | `ci` **(required)** | ubuntu | The gitleaks secret scan on every change, then passes only when its four parallel jobs did: `ci-lint` (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and the repo's own checks), `ci-unit` and `ci-integration` (`cargo test --all --locked`, split by target so the two longest test binaries run at once), and `ci-release` (`cargo build --release --locked`) |
 | `audit` **(required)** | ubuntu | `cargo audit` against `Cargo.lock`: fails on real RustSec advisories, warns on unmaintained deps |
-| `macos` **(required)** | macOS | `cargo test --all --locked` again (different code paths: `src/stores/singleton/mod.rs` shells out to BSD `ps`/`lsof`, install placement relies on `rename(2)`, `$TMPDIR` is a sandbox path), the same clippy command as `ci` (only here does it compile the `#[cfg(target_os = "macos")]` code), plus `swift-format lint --strict`, `swift build` and `swift test` for the TcrBar app |
 | `tsan` | ubuntu | ThreadSanitizer on nightly over the `concurrent_pacing_stress` harness and every `concurrent_lock_stress` test (the bound-token map and the usage buckets) |
 | `miri` | ubuntu | UB detection over the pure leaf modules (`model::`, `account_uuid::`, `quota::`). `continue-on-error`, so it is informational rather than a gate |
 
 `--locked` everywhere is deliberate: CI must fail rather than silently rewrite `Cargo.lock`, because
 this is an auth-handling proxy and the reviewed dependency set is the one that should ship.
 
-Clippy runs in both `ci` (Linux) and `macos`, because each OS compiles only its own side of a
-`#[cfg(target_os = "macos")]` block. Clippy on a Mac never sees the Linux side: an import only macOS
+Each OS compiles only its own side of a `#[cfg(target_os = "macos")]` block, and `ci` lints only the
+Linux side, so run clippy locally on a Mac for the macOS side. Clippy on a Mac never sees the Linux side: an import only macOS
 code uses passes locally and fails in `ci`.
 Before pushing a change that touches such code or its imports, run `scripts/linux-clippy.sh`, which
 runs the same clippy command in a Docker container on the pinned toolchain and prints every hit.
