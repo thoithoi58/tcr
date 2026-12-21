@@ -14,11 +14,10 @@ pub(crate) fn dir() -> Option<PathBuf> {
         return None;
     }
     // TcrBar starts tcr without the user's env, so this local build records by default.
-    std::env::var_os("TCR_DEBUG_DUMP_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/tcr/debug-dump"))
-        })
+    Some(std::env::var_os("TCR_DEBUG_DUMP_DIR").map_or_else(
+        || crate::base::paths::cache_dir().debug_dump_dir(),
+        PathBuf::from,
+    ))
 }
 
 /// One turn's files share this prefix: `<ms>-<rand>`.

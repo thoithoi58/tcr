@@ -153,6 +153,11 @@ impl CacheDir {
     pub fn log_dir(&self) -> PathBuf {
         self.root.join("logs")
     }
+
+    /// Bridged-turn debug dumps: `<root>/debug-dump/` ([`crate::proxy::debug_dump`]).
+    pub fn debug_dump_dir(&self) -> PathBuf {
+        self.root.join("debug-dump")
+    }
 }
 
 /// The cache directory under `roots`.
