@@ -24,7 +24,7 @@ import AppKit
 ///
 /// ## What it draws
 ///
-/// The site's mark (`docs/site/mark.svg`) made into a gauge: eight rays round a
+/// The site's mark (the former `docs/site/mark.svg`) made into a gauge: eight rays round a
 /// hub, each over a dim track. One glyph carries two facts:
 ///
 ///  - **Lit rays**: how many of the eight are drawn at full strength, clockwise
