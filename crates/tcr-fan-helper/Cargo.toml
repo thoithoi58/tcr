@@ -15,8 +15,9 @@ workspace = true
 # never a `tcr` subcommand, for exactly that reason.
 [dependencies]
 tcr-smc = { path = "../tcr-smc" }
-tcr-fan = { path = "../tcr-fan" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Used only by the macOS `helper` module; listed for every OS it warns as unused on Linux.
+tcr-fan = { path = "../tcr-fan" }
 # `syslog`, `signal` and `exit`. Already in the tree.
 libc = "0.2"

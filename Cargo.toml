@@ -155,7 +155,7 @@ allow_attributes_without_reason = "warn"
 
 [package]
 name = "tcr"
-version = "2.0.5"
+version = "2.0.6"
 edition = "2024"
 # The toolchain itself is pinned in rust-toolchain.toml; this is the floor a
 # build with any other toolchain is held to.
@@ -166,7 +166,6 @@ license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 description = "tcr (Team Capacity Router): a local proxy that runs Claude Code, Codex and Kiro across multiple subscription accounts"
 repository = "https://github.com/thoithoi58/tcr"
-homepage = "https://github.com/thoithoi58/tcr"
 # Integration tests are declared below rather than one crate per `tests/*.rs`: every test crate
 # links the whole `tcr` library, so 53 of them meant 53 links per `cargo test`.
 autotests = false

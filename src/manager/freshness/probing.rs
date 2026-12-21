@@ -532,12 +532,11 @@ impl Manager {
         // asking it would only hand a Codex bearer to the wrong provider.
         match self.provider(idx) {
             Some(crate::base::provider::Provider::Anthropic) => {}
+            // Kiro's plan is not Anthropic's to answer either; its credits come from its own probe.
             Some(
                 crate::base::provider::Provider::Codex | crate::base::provider::Provider::Kiro,
             )
             | None => return,
-            // Kiro's plan is not Anthropic's to answer either; its credits come from its own probe.
-            Some(crate::base::provider::Provider::Kiro) => return,
         }
         let (already_known, token) = {
             let accounts = self.accounts.read().unwrap_or_else(PoisonError::into_inner);

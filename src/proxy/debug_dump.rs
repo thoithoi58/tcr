@@ -14,11 +14,10 @@ pub(crate) fn dir() -> Option<PathBuf> {
         return None;
     }
     // TcrBar starts tcr without the user's env, so this local build records by default.
-    std::env::var_os("TCR_DEBUG_DUMP_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/tcr/debug-dump"))
-        })
+    Some(std::env::var_os("TCR_DEBUG_DUMP_DIR").map_or_else(
+        || crate::base::paths::cache_dir().debug_dump_dir(),
+        PathBuf::from,
+    ))
 }
 
 /// One turn's files share this prefix: `<ms>-<rand>`.
@@ -90,7 +89,7 @@ where
     }
     impl Drop for Flush {
         fn drop(&mut self) {
-            let buf = self.buf.lock().map(|b| b.clone()).unwrap_or_default();
+            let buf = self.buf.lock().map_or_default(|b| b.clone());
             write(&self.dir, &self.prefix, self.name, &buf);
         }
     }
@@ -103,10 +102,10 @@ where
     };
     s.map(move |item| {
         let _keep = &flush;
-        if let Ok(chunk) = &item {
-            if let Ok(mut b) = buf.lock() {
-                b.extend_from_slice(chunk);
-            }
+        if let Ok(chunk) = &item
+            && let Ok(mut b) = buf.lock()
+        {
+            b.extend_from_slice(chunk);
         }
         item
     })
