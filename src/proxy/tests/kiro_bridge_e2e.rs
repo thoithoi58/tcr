@@ -392,6 +392,33 @@ async fn server_tool_request_never_bridged() {
     assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
 }
 
+/// A thread continuation carries only the new messages, and often no tools: the rest is state on
+/// Anthropic's side. Kiro must never see it; the client gets the 404 that makes it resend the
+/// whole conversation, which Kiro then serves.
+#[tokio::test]
+async fn thread_continuation_is_refused_so_the_client_replays() {
+    let (anthropic, _) = spawn_counted_upstream(vec![]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet(&anthropic, &kiro, &[true], true, 200_000);
+    let mut body: Value = serde_json::from_str(&claude_body(false)).unwrap();
+    body["thread"] = serde_json::json!({"type": "continue", "previous_message_id": "msg_fake_1"});
+    let response = post(Arc::clone(&manager), "/v1/messages", &body.to_string()).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let error: Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert_eq!(error["error"]["type"], "not_found_error");
+    assert_eq!(error["error"]["details"]["error_code"], "thread_not_found");
+    assert_eq!(stub.seen().len(), 0);
+
+    body["thread"] = serde_json::json!({"type": "create"});
+    let response = post(manager, "/v1/messages", &body.to_string()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(stub.seen().len(), 1);
+    // Claude Code continues a thread only from a `msg_` id, and Kiro keeps no thread.
+    let message: Value = serde_json::from_str(&body_text(response).await).unwrap();
+    assert!(!message["id"].as_str().unwrap().starts_with("msg_"));
+}
+
 fn safeguards_body() -> String {
     let mut body: Value = serde_json::from_str(&claude_body(false)).unwrap();
     body["safeguards"] = serde_json::json!({});

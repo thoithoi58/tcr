@@ -57,6 +57,10 @@ fn flatten_text(v: &Value) -> String {
             .iter()
             .map(|b| match b["type"].as_str() {
                 Some("text") => b["text"].as_str().unwrap_or("").to_string(),
+                // `ToolSearch`'s whole answer; the schema itself arrives in `tools`.
+                Some("tool_reference") => {
+                    format!("Tool loaded: {}", b["tool_name"].as_str().unwrap_or(""))
+                }
                 _ => OMITTED.to_string(),
             })
             .collect::<Vec<_>>()
@@ -163,6 +167,21 @@ pub(crate) fn has_safeguards(body: &[u8]) -> bool {
         safeguards: Option<Value>,
     }
     serde_json::from_slice::<Safeguards>(body).is_ok_and(|b| b.safeguards.is_some())
+}
+
+/// Whether the body continues a thread kept on Anthropic's side. It then holds only the new
+/// messages, and may leave out `system` and `tools`, so Kiro would answer without the context.
+pub(crate) fn continues_thread(body: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Threaded {
+        #[serde(default)]
+        thread: Value,
+        #[serde(default)]
+        previous_message_id: Value,
+    }
+    serde_json::from_slice::<Threaded>(body).is_ok_and(|b| {
+        b.previous_message_id.is_string() || b.thread["previous_message_id"].is_string()
+    })
 }
 
 fn tool_specs(tools: &Value) -> Vec<Value> {
