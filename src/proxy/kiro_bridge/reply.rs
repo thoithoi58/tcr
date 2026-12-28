@@ -133,7 +133,14 @@ fn split(b: &[u8], n: usize) -> Result<(&[u8], &[u8]), FrameError> {
         .ok_or(FrameError("truncated header"))
 }
 
-pub(super) static NEXT_MESSAGE: AtomicU64 = AtomicU64::new(1);
+static NEXT_MESSAGE: AtomicU64 = AtomicU64::new(1);
+
+/// A bridged reply's message id. Never `msg_...`: Claude Code continues a thread from such an id,
+/// sending only the new messages, and Kiro keeps no thread. From any other id it sends the whole
+/// conversation (measured on Claude Code 2.1.357, 2026-12-23).
+pub(super) fn next_message_id() -> String {
+    format!("kiro_{}", NEXT_MESSAGE.fetch_add(1, Ordering::Relaxed))
+}
 
 /// Maps Kiro frames to the Anthropic SSE events they imply, one `Bytes` per complete event.
 pub(crate) struct SseTranslator {
@@ -160,7 +167,7 @@ impl SseTranslator {
         Self {
             model: model.to_owned(),
             max_input_tokens,
-            id: format!("msg_kiro_{}", NEXT_MESSAGE.fetch_add(1, Ordering::Relaxed)),
+            id: next_message_id(),
             started: false,
             failed: false,
             next_index: 0,
@@ -539,6 +546,18 @@ pub(crate) fn sse_to_message(sse: &[u8]) -> Value {
     }
     msg["content"] = Value::Array(blocks);
     msg
+}
+
+/// Anthropic's own answer to a thread it does not hold. Claude Code recovers by sending the whole
+/// conversation as a new thread; without the `error_code` it fails the turn instead.
+pub(crate) fn thread_not_found_body() -> Bytes {
+    Bytes::from(
+        json!({"type":"error","error":{
+            "type":"not_found_error",
+            "message":"No thread state was found for the requested previous_message_id",
+            "details":{"error_code":"thread_not_found"}}})
+        .to_string(),
+    )
 }
 
 /// Kiro's error body in Anthropic's error envelope, status mapped to the nearest error type.

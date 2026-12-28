@@ -10,13 +10,11 @@
 //! `kiro:context_usage_percentage`, so input tokens come from the percentage (as the legacy
 //! `contextUsageEvent` does) and output tokens from the characters streamed.
 
-use std::sync::atomic::Ordering;
-
 use axum::body::Bytes;
 use hyper::StatusCode;
 use serde_json::{Value, json};
 
-use super::reply::{NEXT_MESSAGE, Translate, anthropic_error_body, sse};
+use super::reply::{Translate, anthropic_error_body, next_message_id, sse};
 
 /// Far above any real event; a buffer past it with no event boundary is a broken stream.
 const MAX_EVENT: usize = 16 * 1024 * 1024;
@@ -44,7 +42,7 @@ impl ResponsesTranslator {
             buf: Vec::new(),
             model: model.to_owned(),
             max_input_tokens,
-            id: format!("msg_kiro_{}", NEXT_MESSAGE.fetch_add(1, Ordering::Relaxed)),
+            id: next_message_id(),
             started: false,
             failed: false,
             done: false,

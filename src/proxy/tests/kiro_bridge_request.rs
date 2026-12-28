@@ -151,6 +151,22 @@ fn non_json_body_is_a_bridge_error() {
     assert!(to_kiro_request(br#"{"model":"x"}"#, &ctx()).is_err());
 }
 
+/// `ToolSearch` answers with `tool_reference` blocks only; Kiro has to read which tools loaded.
+#[test]
+fn tool_reference_names_the_loaded_tool() {
+    let v = convert(json!({"messages": [
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [
+            {"type": "tool_reference", "tool_name": "mcp__demo__lookup"},
+        ]}]},
+    ]}));
+    let ctx =
+        &v["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"];
+    assert_eq!(
+        ctx["toolResults"][0]["content"][0]["text"],
+        "Tool loaded: mcp__demo__lookup"
+    );
+}
+
 #[test]
 fn leading_assistant_gets_a_user_turn_and_images_are_marked() {
     let v = convert(json!({"messages": [

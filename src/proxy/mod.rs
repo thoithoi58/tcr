@@ -4900,6 +4900,21 @@ async fn handle_request(
         // Kiro row bridges (`ProviderAsk::claude_on_kiro`): Kiro's wire out, Anthropic's back.
         let wire = manager.provider(idx).unwrap_or(provider);
         let bridged = provider == Provider::Anthropic && wire == Provider::Kiro;
+        if bridged && kiro_bridge::request::continues_thread(&body_bytes) {
+            tracing::info!(
+                account = manager.account_name(idx).as_deref().unwrap_or("?"),
+                "thread continuation picked a Kiro account; asking the client for the whole conversation"
+            );
+            return build_response(
+                StatusCode::NOT_FOUND,
+                &HeaderMap::from_iter([(
+                    CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                )]),
+                Body::from(kiro_bridge::reply::thread_not_found_body()),
+                ServedBy::PooledAccount,
+            );
+        }
         // Bridged: the row must name its model and its profile ARN, or it cannot be sent this
         // turn; benched, so the turn moves on rather than forwarding Kiro's refusal.
         let bridge_model = if bridged {

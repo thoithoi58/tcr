@@ -669,6 +669,9 @@ chat call and converts the reply back. Only `/v1/messages` is bridged, never `co
 - The client sees `message.model` as the Kiro model id that answered, such as `claude-sonnet-4.6` or
   `claude-opus-4.5`, which may be older than the model it asked for.
 - An unmetered Kiro account takes a fair share of new sessions, not all of them.
+- Claude Code signed in to Anthropic directly (`tcr run`, `tcr setup shell`) may send only a turn's
+  new messages, because Anthropic keeps the rest. Kiro cannot read that state, so tcr answers such a
+  turn with Anthropic's `thread_not_found` 404, and Claude Code resends the whole conversation.
 - Thinking blocks are dropped, and an image becomes the text `[image omitted]`.
 - `tool_choice` is not honoured, so a call that forces a tool may get text back instead.
 - A turn that asks for web search or another server tool never goes to Kiro, which would answer
