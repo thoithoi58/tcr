@@ -139,7 +139,8 @@ extension QuotaState: Decodable {
 /// Rust spells these kebab-case (`src/records/stats.rs`'s `GateReason`, serialized by
 /// `gate_reason_token`): `ok`, `hold`, `five-hour`, `seven-day`,
 /// `fable-weekly`, `standard`, `login`, `rejected`, `disabled`, `reserved`,
-/// `parked`, `refused`.
+/// `parked`, `refused`, `spend-limit`. The last is drawn from
+/// ``UsageRow/spendLimit``, which carries the figures with it.
 ///
 /// [`Self/refused`] is the short hold the server arms after upstream answered
 /// 403 to this account's credential. Unlike `rejected` it self-frees when the
@@ -518,6 +519,41 @@ extension Account {
             "This seat has no 5-hour or weekly window: Anthropic meters it by a monthly credit "
                 + "cap. tcr stops routing to it near the cap, and when Anthropic says it is spent."
         )
+    }
+}
+
+/// A limited-time offer under which usage counts for less toward the limits, as
+/// `usagePromo` carries it. The CLI decides who has it and when it ends
+/// (`tcr_status_wire::usage_promo`), and sends no key once it is over.
+public struct UsagePromo: Equatable, Sendable, Decodable {
+    /// How many times further usage goes: at 2, a request counts half.
+    public let multiplier: Int
+    public let endsAtMs: Int64
+
+    public init(multiplier: Int, endsAtMs: Int64) {
+        self.multiplier = multiplier
+        self.endsAtMs = endsAtMs
+    }
+
+    /// `"2x"`, drawn beside the plan.
+    public var label: String { "\(multiplier)x" }
+
+    /// `"2x until 4 Jan"`, the clause the Accounts tab's money line carries.
+    public func untilDay(timeZone: TimeZone = .current) -> String {
+        "\(label) until \(end("d MMM", timeZone))"
+    }
+
+    /// `"2x usage until 4 Jan at 02:00"`, in the reader's own time zone.
+    public func detail(timeZone: TimeZone = .current) -> String {
+        "\(label) usage until \(end("d MMM 'at' HH:mm", timeZone))"
+    }
+
+    private func end(_ pattern: String, _ timeZone: TimeZone) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = timeZone
+        format.dateFormat = pattern
+        return format.string(from: Date(timeIntervalSince1970: Double(endsAtMs) / 1000))
     }
 }
 
@@ -1337,6 +1373,20 @@ public struct UsageTotals: Decodable, Equatable, Sendable {
     }
 }
 
+/// An account's daily spending limit (`usage.spendLimit`), set by the owner in
+/// the tcr config.
+public struct SpendLimit: Decodable, Equatable, Sendable {
+    public let limitUsd: Double
+    /// The server's own verdict on today's spend: `ok`, `near` past 80%, or
+    /// `reached`, when the account takes no new conversation until midnight on
+    /// the server's machine. Kept as the wire token, so a later server's new
+    /// state still decodes.
+    public let state: String
+
+    public var isNear: Bool { state == "near" }
+    public var isReached: Bool { state == "reached" }
+}
+
 /// One account's measured spend — the `usage` object on its row.
 ///
 /// `nil` on ``Account/usage`` means NOT MEASURED, never "spent nothing", and
@@ -1367,19 +1417,36 @@ public struct UsageRow: Decodable, Equatable, Sendable {
     /// whose `since` is when it started. Otherwise `nil`, and a tail falls back
     /// to ``today``.
     public let sevenDayWindow: UsageTotals?
+    /// The daily spending limit the owner set for this account, held against
+    /// ``today``. `nil` when there is none, and from an older server.
+    public let spendLimit: SpendLimit?
 
     public init(
         today: UsageTotals,
         window: UsageTotals?,
         lastHour: UsageTotals,
         todayByModel: [String: UsageTotals],
-        sevenDayWindow: UsageTotals? = nil
+        sevenDayWindow: UsageTotals? = nil,
+        spendLimit: SpendLimit? = nil
     ) {
         self.today = today
         self.window = window
         self.lastHour = lastHour
         self.todayByModel = todayByModel
         self.sevenDayWindow = sevenDayWindow
+        self.spendLimit = spendLimit
+    }
+
+    /// `"$41.20 of $50.00 daily limit"`, or `nil` with no limit. Traffic tcr has
+    /// no price for is not in the figure, so a day with none priced reads
+    /// `"Daily limit $50.00, spend not known"`, never `$0`.
+    public var spendLimitText: String? {
+        guard let spendLimit else { return nil }
+        let limit = QuotaFormat.usd(spendLimit.limitUsd)
+        guard let cost = today.measuredCost else {
+            return "Daily limit \(limit), spend not known"
+        }
+        return "\(QuotaFormat.usd(cost)) of \(limit) daily limit"
     }
 
     /// The bucket the card's 5h line shows: this account's own quota window
@@ -2122,6 +2189,8 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
     /// guessed label, because the whole job of this field is telling two rows
     /// with the SAME NAME apart, and a fabricated one defeats it.
     public let plan: String?
+    /// The usage offer running on the plan; `nil` when none is, or from an older CLI.
+    public let usagePromo: UsagePromo?
 
     /// The three raw profile strings the label was derived FROM, kept for a
     /// reader that wants the provider's own vocabulary rather than English.
@@ -2315,7 +2384,8 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         codexHome: String? = nil,
         tokenSyncPending: Bool = false,
         codexRoute: CodexRoute? = nil,
-        codexTraffic: CodexTraffic? = nil
+        codexTraffic: CodexTraffic? = nil,
+        usagePromo: UsagePromo? = nil
     ) {
         self.name = name
         self.priority = priority
@@ -2376,6 +2446,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         self.tokenSyncPending = tokenSyncPending
         self.codexRoute = codexRoute
         self.codexTraffic = codexTraffic
+        self.usagePromo = usagePromo
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -2389,7 +2460,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         case provider, quotaWindows, fiveHourWindowMinutes, sevenDayWindowMinutes
         case limitReachedType, spendControlReached, credits, loginError, codexHome, tokenSyncPending
         case resetCredits, bankedResets, monthlyCredits, autoReset
-        case codexRoute, codexTraffic
+        case codexRoute, codexTraffic, usagePromo
     }
 
     /// Hand-written, because three keys need what synthesis cannot express: a
@@ -2443,6 +2514,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         controlAllowedGroups = try c.decodeIfPresent([String].self, forKey: .controlAllowedGroups)
         groupColors = try c.decodeIfPresent([String: String].self, forKey: .groupColors)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        usagePromo = try c.decodeIfPresent(UsagePromo.self, forKey: .usagePromo)
         organizationType = try c.decodeIfPresent(String.self, forKey: .organizationType)
         rateLimitTier = try c.decodeIfPresent(String.self, forKey: .rateLimitTier)
         seatTier = try c.decodeIfPresent(String.self, forKey: .seatTier)
@@ -3171,6 +3243,7 @@ public struct Account: Decodable, Equatable, Identifiable, Sendable {
         case .kiro: parts.append("Kiro account")
         }
         if let plan, !plan.isEmpty { parts.append(plan) }
+        if let usagePromo { parts.append(usagePromo.detail()) }
         if isControl { parts.append("control account") }
         if let word = rotation?.label { parts.append(word.lowercased()) }
         parts.append(FleetTally.Kind(account: self).phrase(for: provider))

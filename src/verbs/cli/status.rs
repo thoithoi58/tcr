@@ -7,7 +7,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 use super::render::{
-    StatusSource, account_status_rows_at, render_accounts, snapshot_offline, status_rows_json,
+    StatusSource, account_status_rows_at, render_accounts_at, snapshot_offline, status_rows_json,
 };
 use super::{
     import_claude_code_login_if_empty, load_config, load_config_with_creation, warn_if_no_accounts,
@@ -131,6 +131,16 @@ pub async fn status(config_path: &Path, json: bool, check: bool) -> anyhow::Resu
     );
     let (wire_route, wire_traffic) = codex_wire_facts(&live_read, proxy_port, &ca, ca_readable);
 
+    // The serving process's word while one answers; the file's own without one, where no
+    // limit read earlier can be in force.
+    let spend_limits_error = match &live_read {
+        Ok(payload) => payload.spend_limits_error.clone(),
+        Err(_) => config
+            .spend_limits
+            .unread()
+            .map(|why| format!("{why}; no spending limit is in force")),
+    };
+
     let (source, server_build, snapshot, thresholds, http1_only, control, group_colors) =
         match live_read {
             Ok(payload) => {
@@ -225,6 +235,7 @@ pub async fn status(config_path: &Path, json: bool, check: bool) -> anyhow::Resu
         print!(
             "{}",
             render_status_text(&StatusText {
+                now: OffsetDateTime::now_utc(),
                 snapshot: &snapshot,
                 source,
                 server_build: server_build.as_ref(),
@@ -234,6 +245,7 @@ pub async fn status(config_path: &Path, json: bool, check: bool) -> anyhow::Resu
                 claude_verdict,
                 codex_route: Some(&codex_route),
                 holds_codex,
+                spend_limits_error: spend_limits_error.as_deref(),
             })
         );
         // A signed-out Codex row's remedy goes to stderr, below the account lines that name
@@ -335,6 +347,8 @@ pub(crate) fn codex_traffic_notes(traffic: &tcr_status_wire::CodexTraffic) -> Ve
 /// one to give, the `status source=` header, and one line per account. Pure, so the bytes a
 /// Claude-only fleet sees can be pinned.
 pub(crate) struct StatusText<'a> {
+    /// The clock the account lines are rendered at ([`render_accounts_at`]).
+    pub now: OffsetDateTime,
     pub snapshot: &'a StatsSnapshot,
     pub source: StatusSource,
     pub server_build: Option<&'a BuildInfo>,
@@ -349,6 +363,8 @@ pub(crate) struct StatusText<'a> {
     /// Provider presence from live rows, or configured rows when an older proxy
     /// cannot report providers yet.
     pub holds_codex: bool,
+    /// [`crate::status::StatusPayload::spend_limits_error`].
+    pub spend_limits_error: Option<&'a str>,
 }
 
 /// The bytes of `tcr status`'s text form, [`StatusText`]'s lines in order, each ending in a
@@ -378,6 +394,9 @@ pub(crate) fn render_status_text(text: &StatusText<'_>) -> String {
             "verdict"
         };
         out.push_str(&format!("{key}: codex is not pooled: {reason}\n"));
+    }
+    if let Some(error) = text.spend_limits_error {
+        out.push_str(&format!("spendLimits was not read: {error}\n"));
     }
     // One greppable `source=` line above the account lines, in the same
     // key=value idiom, so the provenance is visible without --json.
@@ -411,7 +430,7 @@ pub(crate) fn render_status_text(text: &StatusText<'_>) -> String {
         group_colors_field,
         eligible_token(text.snapshot),
     ));
-    out.push_str(&render_accounts(text.snapshot, text.source));
+    out.push_str(&render_accounts_at(text.now, text.snapshot, text.source));
     out
 }
 

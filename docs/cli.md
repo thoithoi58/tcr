@@ -183,6 +183,15 @@ escape hatch for a `claude` with no claude.ai login of its own, which does need 
 credential to start. `tcr run` replaces itself with `claude` (`exec`), so the terminal sees
 `claude` as its foreground program and the shell gets `claude`'s own exit status.
 
+**A headless run is handed its own login.** `claude` reads its login from the macOS Keychain at
+startup and gives up after a few seconds, so on a loaded Mac a `-p` run could end with `Not logged
+in · Please run /login` while the login was valid. With the proxy up, `tcr run -- -p …` reads that
+login itself, waiting up to 10 seconds, and passes it to `claude` as `CLAUDE_CODE_OAUTH_TOKEN` with
+its scopes, which keep the claude.ai connectors working. An interactive session is not given it,
+because a session cannot refresh a login handed to it this way. Neither is a run whose login
+expires within the hour, or one where you already set how `claude` signs in (an API key, a token,
+Bedrock, Vertex, Foundry or `CLAUDE_CONFIG_DIR`).
+
 **A proxy that holds no Claude account.** With the proxy up, `tcr run` reads its status once
 before it launches `claude` (the same read decides [the request key](#the-request-key-on-a-launch)).
 When the config holds a Codex account and no Claude account, in any state, and that proxy lists
@@ -508,15 +517,18 @@ trusts tcr's leaf only if that file holds tcr's CA.
 
 ## `tcr setup`
 
-Makes typing `claude` go through tcr, one of two ways. TcrBar asks once which one you want, on a
-fleet with a Claude account to serve claude (a Mac that pools Codex alone is never asked), and has a
-row in Settings > General to change or undo it; these are the commands it runs.
+Makes typing `claude` go through tcr, one of two ways, and separately puts the Claude Mac app on
+the pool ([`claude-desktop`](#tcr-setup-claude-desktop---remove)). For the `claude` command, TcrBar
+asks once which way you want, on a fleet with a Claude account to serve claude (a Mac that pools
+Codex alone is never asked), and has a row in Settings > General to change or undo it; these are the
+commands it runs.
 
 | command | what it writes | covers |
 |---|---|---|
 | `tcr setup shell` | a `claude` function in your shell's startup file | terminals |
 | `tcr setup claude-settings` | `env.ANTHROPIC_BASE_URL` in `~/.claude/settings.json` | every claude launch |
-| `tcr setup status [--json]` | nothing | reports both, and anything in the way |
+| `tcr setup claude-desktop` | a gateway configuration for the Claude Mac app | the Claude app, in a mode that keeps its own chats |
+| `tcr setup status [--json]` | nothing | reports all three, and anything in the way of the first two |
 
 Each install takes `--remove`, which undoes it.
 
@@ -578,6 +590,44 @@ An `ANTHROPIC_BASE_URL` that already points somewhere else is refused and named;
 it. `--remove` takes out only a value tcr writes (`http://127.0.0.1:<port>`), and `env` with it when
 that was its only key. It refuses to remove any other value.
 
+### `tcr setup claude-desktop [--remove]`
+
+Points the Claude Mac app at this proxy, using the app's own
+[third-party inference mode](https://claude.com/docs/third-party/claude-desktop/gateway). Quit and
+reopen Claude afterwards. macOS only.
+
+**It is a separate mode, not your claude.ai account pooled.** Chats and projects on claude.ai live on
+Anthropic's servers under one account, so tcr cannot serve them from another. In this mode:
+
+| | |
+|---|---|
+| goes through tcr | the Claude tab (chat and tasks), Projects, the Code tab |
+| kept on this Mac only | chats, projects and memory, in `~/Library/Application Support/Claude-3p` |
+| not available | phone and web access, voice, sharing, sessions in Anthropic's cloud |
+| while tcr is stopped | the app cannot reach a model |
+
+Your claude.ai chats and projects are untouched and come back with `--remove`. To copy them into this
+mode, use **Settings > Import & export** in the app, which the command turns on, and sign in there
+with your main claude.ai account, the one that holds the chats you want. It need not be the account
+that serves your requests. The app's
+[import](https://claude.com/docs/third-party/claude-desktop/import) is a one-time copy that you start
+yourself: importing again adds newer chats without duplicating the old ones. It leaves out project
+knowledge files and conversation attachments.
+
+This is for one person's own subscriptions. Anthropic's terms do not mention a personal proxy like
+this one, and do not allow routing other people's requests through plan credentials
+([Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)).
+
+The command adds one configuration named `tcr` under `Claude-3p/configLibrary` and applies it: the
+gateway URL with the port from the tcr config, and the [request key](configuration.md#proxyrequestkey-who-launched-this-caller)
+sent as `x-api-key`. Run it again after changing the port. If you set the app up by hand instead,
+choose `x-api-key` there too: under the app's default, Bearer, the model list fails and the key is
+relayed to Anthropic.
+
+It refuses, and changes nothing, when the app already uses a configuration tcr did not write, or when
+an administrator manages the app. `--remove` takes out only tcr's configuration. Chats and projects
+made in this mode stay on disk, because they exist nowhere else.
+
 ### `tcr setup status [--json]`
 
 ```
@@ -586,11 +636,12 @@ route: shell
 shell: zsh
 shellRoute: installed (/Users/example/.zshrc)
 claudeSettings: not installed
+claudeDesktop: not installed
 ```
 
 `route` is `off`, `shell`, `everyLaunch` or `both`. Each conflict found gets its own `conflict:` line
 with its `file:line`. `--json` is one object (`route`, `shell`, `shellRoute`, `claudeSettings`,
-`conflicts`, `port`); each conflict carries `route` (`shell` or `claudeSettings`), `kind` (`alias`,
+`claudeDesktop`, `conflicts`, `port`); each conflict carries `route` (`shell` or `claudeSettings`), `kind` (`alias`,
 `function`, `abbreviation`, `foreignFile`, `baseUrl`), `path`, `line` and `text`. It exits 0
 whatever it finds.
 
@@ -1598,6 +1649,25 @@ every time one account's token was rejected.
 tcr status --check >/dev/null || echo "a probe failed"
 ```
 
+### Spending-limit tokens on the account line
+
+An account with a [daily spending limit](configuration.md#daily-spending-limits) ends its line, after
+the group tokens, with today's list-price spend against it. Any other line is unchanged.
+
+```
+account alice@example.com priority=0 5h=25% wk=40% … spend=$41.20/$50.00 spend_state=near
+```
+
+`spend_state` is `ok`, `near` past 80%, or `reached`. The spend reads `not-known` when tcr has a price
+for none of today's requests, and `unpriced_today=<n>` counts the requests it leaves out.
+
+While the config's `spendLimits` block does not read, `tcr status` prints one line above the header,
+naming the key and which limits are in force. The status document carries it as `spendLimitsError`.
+
+```
+spendLimits was not read: spendLimits.sessionDailyUsd: a daily limit must be above 0 dollars, got 0; leave the key out for no limit; no spending limit is in force
+```
+
 ### Codex tokens on the account line
 
 A Codex account's line is a Claude account's line with a few more tokens. A Claude line carries
@@ -1718,6 +1788,7 @@ has: *which* of these is the company seat?
 | key | shape | what it is |
 |---|---|---|
 | `plan` | string or `null` | the customer-facing label: `Ultra`, `Max 20x`, `Team 5x`, `Team Standard`, `Pro`, … `null` for an account never profiled — never a fabricated default |
+| `usagePromo` | object, absent when none runs | a limited-time offer under which usage counts for less toward the limits: `multiplier` (`2` means a request counts half) and `endsAtMs`. `usage_promo=2x` in the text form, `2x` beside the plan in the TUI and on TcrBar's account card, and `2x until 4 Jan` on TcrBar's Accounts tab. The dates are Anthropic's published terms, written into tcr, because no response names the offer; routing does not read it. An account created after the offer began does not have the offer and is still marked |
 | `planDisplayName` | string or `null` | the plan's own name as the provider shows it, verbatim (`Ultra`). `null` on an org whose profile has none, Team among them |
 | `organizationType` | string or `null` | the provider's own word, verbatim: `claude_max`, `claude_team`, `claude_pro`, `claude_enterprise` |
 | `rateLimitTier` | string or `null` | verbatim, e.g. `default_claude_max_20x` — the rate-limit multiplier, when it names one |
@@ -1869,7 +1940,9 @@ pooled response has its per-account `x-codex-*` quota headers stripped, because 
 whichever account served that one request, so `codex`'s in-session limit line goes blank.
 `codex`'s own usage call (`/backend-api/wham/usage`) is relayed on the client's own login, so its
 `/status` shows that login's limits, not the serving account's. The pool's limits are in TcrBar
-and `tcr status`.
+and `tcr status`. Setting `codexPooledUsage` answers that call with the usage of an account the
+pool can serve from, for a client that holds its work back while the reading says spent
+([configuration.md](configuration.md#codexpooledusage-whose-limits-a-codex-client-reads)).
 
 ### The `usage` object on `--json`
 
@@ -1887,6 +1960,7 @@ tcr status --json | jq '.[] | {name, today: .usage.today.costUsd, hour: .usage.l
 | `usage.sevenDayWindow` | totals + `since` | a Codex account's current weekly quota window. `since` is the weekly reset minus the window's length, which is seven days unless the plan reports another, and the totals are what the account spent since. Absent on a Claude row, when the weekly reset is unknown, and when the window opened more than seven days ago, because tcr keeps only a week of a Codex account's per-minute usage: a 30-day window carries the key only in its first seven days. `usage.window` stays the 5-hour window |
 | `usage.lastHour` | totals | the trailing 60 minutes — burn rate is `lastHour.costUsd` per hour, by definition |
 | `usage.todayByModel` | `{model: totals}` | `today`, split by model id |
+| `usage.spendLimit` | `{limitUsd, state}` | the account's [daily spending limit](configuration.md#daily-spending-limits), held against `today.costUsd`. `state` is `ok`, `near` past 80%, or `reached`. Absent when the account has none |
 
 Each totals object carries `requests`, `inputTokens` (BASE input — see below), `cacheCreationTokens`,
 `cacheCreation1hTokens`, `cacheReadTokens`, `outputTokens`, `costUsd` and `unpricedRequests`, and
@@ -2303,6 +2377,8 @@ resetUrgencyTierHours  24 h
 sessionAffinity        on
 controlAccount         none
 controlPooled          off
+codexPooledUsage       off
+claudePooledUsage      off
 accountThrottle        1 per 350 ms, bursts of 24
 fleetThrottle          1 per 100 ms, bursts of 32
 pacing                 off
@@ -2318,7 +2394,7 @@ settings, or one that cannot be read, gets a line on stderr and is treated as no
 `--json` prints one object with the same settings as values: `configPath`, `switchThreshold`,
 `controlReserve` and `fableWeeklyThreshold` as fractions (`0.95`), `fableWeeklyThresholdFollows`
 (`true` when the file sets no Fable override, so the value is the switch threshold's), `resetUrgencyTierHours`,
-`sessionAffinity`, `controlAccount` (the name, or `null`), `controlPooled`, `accountThrottle` and
+`sessionAffinity`, `controlAccount` (the name, or `null`), `controlPooled`, `codexPooledUsage`, `claudePooledUsage`, `accountThrottle` and
 `fleetThrottle` (`{minSpacingMs, burst}`, or `null` when off), `pacing`
 (`{maxInFlightPerAccount, minSpacingMs}`, either `null`, or the whole key `null` when off),
 `usageRetentionDays` and `http1Only`. Each value is the one the server applies: `controlReserve`
@@ -2347,7 +2423,7 @@ Saves one rotation or limit setting, under its config-file name:
 | `controlReserve` | a share from 0 to 50%: `5%` or `0.05` |
 | `fableWeeklyThreshold` | a share like `switchThreshold`, or `default` to follow `switchThreshold` again |
 | `resetUrgencyTierHours` | whole hours; `0` turns the tier off |
-| `sessionAffinity`, `controlPooled`, `http1Only` | `on` or `off` |
+| `sessionAffinity`, `controlPooled`, `codexPooledUsage`, `claudePooledUsage`, `http1Only` | `on` or `off` |
 | `accountThrottle`, `fleetThrottle` | two whole numbers of at least 1, the milliseconds between sends and the burst (`350 24`), or `off` |
 | `pacing` | the most requests one account may have in flight, at least 1, or `off` |
 | `usageRetentionDays` | whole days |
@@ -2617,6 +2693,130 @@ sessions: 31 distinct; top 3 by requests:
 
 compared with the previous 7 day(s): cost=+12% (priced requests only) requests=+30%  # cost (105.06 - 93.86)/93.86, requests (2200 - 1692)/1692
 note: 120 older ledger line(s) carry no provider; filed by model id
+```
+
+---
+
+## `tcr cache`
+
+`tcr cache [--days N] [--session ID] [--json]`: what the prompt cache cost over the last `N` days
+(default 7, ending today UTC), read from the usage ledger like [`tcr wrap`](#tcr-wrap). It needs no
+running proxy, and its totals are `tcr wrap`'s for the same days. Every dollar is the API list price;
+a subscription is not billed it. Claude Haiku 5.5 reads low in both: a prompt over 100,000 tokens costs
+five times more, and tcr prices it at the lower rate.
+
+It prints, in order:
+
+- **Where the money went**: cache writes, cache reads, output and fresh input, then the same cost by
+  prompt size (up to 100k tokens, 100k to 200k, over 200k).
+- **Large cache writes by cause**. A rebuild or a start counts from 10k tokens. A write that only adds new
+  text to a cached conversation is not listed, so the shares do not add up to all cache writes. The cost is
+  what the write cost beyond reading as many tokens. For the last three causes that is an upper bound, not
+  money that could have been saved: it may price a whole write, and a compaction's summary and a new
+  conversation's prompt were never cached before.
+
+  | cause | when |
+  |---|---|
+  | idle longer than the cache lives | the conversation's last request was over an hour ago (5 minutes for a 5-minute cache) |
+  | moved to another account | caches belong to one account |
+  | the model changed | caches belong to one model, and this conversation had not used this one before |
+  | probably an earlier part of the prompt changed | none of the above: same account and model, in time, and still not read. A cache dropped early looks the same |
+  | compacted (normal) | the prompt shrank by more than a tenth, on the same account and model and in time. Anything else that shortens it looks the same |
+  | start of a conversation (normal) | its first request in 7 days, or a small side request within it |
+  | not known (a new conversation or a rebuild) | the ledger cannot tell |
+
+  Each write gets one cause. When the cache had expired and the account changed too, the cause is
+  idle, because that cache was gone either way.
+
+  A client also sends side requests within a conversation, and nothing marks them. So a request is
+  compared with the conversation's last large one on the same model, and one less than half that size
+  is taken for the conversation only once a later request continues it. Until then its cause is not known.
+  A side request that takes a second turn on the same model is therefore taken for the conversation too.
+
+  A cache lives from the start of the request that last used it, and the ledger records when a request
+  finished. So tcr allows each answer up to 30 seconds and a second for every 20 output tokens, and where
+  that could put the gap on either side of the cache's lifetime the cause is not known.
+
+  Codex never reports a cache write, so its rebuilds cannot be seen.
+- **Conversations by cost**: the prompt's size at the first request, at its largest and now, what one
+  more request costs at this size (reading the prompt, before new text and output), and after how many
+  requests a fresh start of 30k tokens has paid for itself. Only a session's main conversation gets that
+  advice, not a subagent or a run that does not say what it is (`?`).
+- **The largest rebuilds and starts**, with their time, session and cause.
+- **When a fresh start is cheaper**, by prompt size, on the model of the costliest conversation. It
+  assumes the new conversation starts at 30k tokens written to the 1-hour cache once. It leaves out new
+  text and output, which cost the same either way, and the cost of writing a handoff note.
+
+The two lists show ten rows each. `--session ID` reports one session and lists every conversation,
+rebuild and start in it.
+
+tcr reads one day at a time and forgets a conversation that was silent for 7 days, so a longer `--days`
+needs no more memory. One that goes on after such a break is listed again, as a new conversation.
+
+**Causes are known only from the day a tcr with this command serves your requests, when the client names
+the conversation.** A Claude Code
+session and its subagents share one session number, so tcr records which conversation each request
+belongs to (`cv`, [configuration.md](configuration.md#pricing-and-usageretentiondays)). Older lines do
+not have it and cannot be split afterwards: a large write there reads "not known", and a conversation
+is listed as `?`, a run of requests of which each read what an earlier one had cached, to within 1%.
+The same holds for clients that do not send it: see the same section. The report says from which day
+causes are known, and how many requests name their conversation. When none
+does, every cause that needs it prints "not known", never a zero. `--json` has the same as
+`causesKnownFrom` and `requestsNamingConversation`, and `null` for the figures of such a cause.
+
+Example (fake data, figures rounded):
+
+```
+$ tcr cache --days 4
+tcr cache: last 4 day(s), 2026-09-07 to 2026-09-10 (UTC)
+
+requests=300 cost=$25.00 (API list price; a subscription is not billed this)
+
+where the money went:
+  cache writes        48%  $12.00
+  cache reads         36%  $9.00
+  output              16%  $4.00
+  fresh input          0%  $0.00
+
+by prompt size:
+  up to 100k tokens   20%  $5.00 requests=120
+  100k to 200k        16%  $4.00 requests=80
+  over 200k           64%  $16.00 requests=100
+
+large cache writes by cause (10k tokens or more; the cost is what the writes cost beyond reading as many tokens):
+  A write that only adds new text to a cached conversation is not listed, so the shares do not add up to all
+  cache writes.
+  idle longer than the cache lives                 12%  $3.00 count=1
+  moved to another account                         12%  $3.00 count=1
+  the model changed                                 0%  $0.00 count=0
+  probably an earlier part of the prompt changed    0%  $0.00 count=0
+  compacted (normal)                                1%  $0.30 count=1
+  start of a conversation (normal)                  2%  $0.40 count=2
+  not known (a new conversation or a rebuild)       0%  $0.00 count=0
+  The last three rows are an upper bound, not money that could have been saved: they may price a whole write,
+  and a summary or a new conversation's prompt was never cached before.
+
+conversations by cost (2 of 2):
+  session 1111111111111111111 main claude-opus-5-6
+    requests=240 cost=$22.00 size: first 30k, largest 430k, now 80k
+    one more request=$0.016 (cache expired: $0.64); a fresh start (from 30k) pays back after 24 request(s)
+  session 1111111111111111111 agent 1a2b3c4d claude-opus-5-6
+    requests=60 cost=$3.00 size: first 20k, largest 110k, now 110k
+    one more request=$0.022 (cache expired: $0.88)
+
+largest rebuilds and starts (5 of 5, times in UTC):
+  2026-09-09 10:50 $3.00 tokens=400k moved to another account session 1111111111111111111 main claude-opus-5-6
+  2026-09-09 09:50 $3.00 tokens=400k idle longer than the cache lives session 1111111111111111111 main claude-opus-5-6
+  ...
+
+when a fresh start is cheaper (claude-opus-5-6):
+  at 100k  after 17 request(s)
+  at 200k  after 7 request(s)
+  at 400k  after 4 request(s)
+  at 800k  after 2 request(s)
+  Assumes the new conversation starts at 30k tokens, written to the 1-hour cache once, and that the old
+  one is still cached; once its cache has expired, a fresh start is cheaper at the first request.
+  Leaves out new text and output, the same either way, and the cost of writing a handoff note.
 ```
 
 ---

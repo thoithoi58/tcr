@@ -5,6 +5,21 @@ import Foundation
 /// the totals per root and the texts. No view and no I/O but ``DiskVolume``,
 /// so the rules are tested here and the view only lays them out.
 public enum DiskTab {
+    /// An opened row's line for one build or dependency folder: what it is,
+    /// and its bytes when known.
+    public static func buildLine(_ output: BuildOutput) -> (detail: String, bytes: Int64?) {
+        if output.fromPackageCache == true {
+            return ("clones of the package store, frees about nothing", nil)
+        }
+        if output.notSized == true { return ("dependencies, sized when you measure", nil) }
+        return (output.kind.rawValue, output.allocated)
+    }
+
+    /// A row whose size leaves out a dependency folder not yet sized.
+    public static func sizeIsAtLeast(_ item: DiskItem) -> Bool {
+        item.method == .walkCapped || item.buildOutputs.contains { $0.notSized == true }
+    }
+
     /// "48.6 GB", "812 MB", "4 KB": decimal units, as Finder counts, at most
     /// "999.9 GB" wide (the size column is sized from that string).
     public static func sizeText(_ bytes: Int64) -> String {
@@ -45,8 +60,11 @@ public enum DiskTab {
     }
 
     /// The footer's right side: only measured figures, never an estimate of
-    /// time or CPU. Rows still to size while a pass runs, and once it is done
-    /// how many it sized and how long it took; `nil` before anything is known.
+    /// time or CPU. While a pass runs: rows with no size yet ("to size", the
+    /// headline's word and number), else rows whose size is out of date ("to
+    /// refresh"); once it is done, how many it sized and how long it took;
+    /// `nil` before anything is known. Both used to read "to size", one
+    /// counting each: "210 to size" over "470 to size" (2026-12-18).
     public static func footerTrailing(_ progress: DiskScanProgress, last: DiskActivity? = nil, kept: Int = 0)
         -> String?
     {
@@ -62,7 +80,8 @@ public enum DiskTab {
                 ? "all sizes current"
                 : String(format: "sized %d in %.1f s", progress.sizedThisPass, seconds)
         }
-        return progress.stale > 0 ? "\(progress.stale) to size" : nil
+        if progress.unsized > 0 { return "\(progress.unsized) to size" }
+        return progress.stale > 0 ? "\(progress.stale) to refresh" : nil
     }
 
     /// The automatic-cleaning status line that takes the footer's left side
@@ -90,6 +109,34 @@ public enum DiskTab {
             .reduce(0) { $0 + max($1.freedMeasured ?? 0, 0) }
     }
 
+    /// The two lines beside the headline's total: "on disk" over the row
+    /// count when every row has a size, else "so far" and how many rows the
+    /// total leaves out, so a total missing rows never reads as complete.
+    public static func headlineLines(_ rows: [DiskItem]) -> (label: String, detail: String) {
+        let counted = counted(rows)
+        let unsized = counted.filter { $0.size == nil }.count
+        let rows = counted.count == 1 ? "1 row" : "\(counted.count) rows"
+        return unsized == 0 ? ("on disk", rows) : ("so far", "\(rows) · \(unsized) to size")
+    }
+
+    /// A row's one action button, or `nil` for none (a cache no tool cleans,
+    /// or "other", shown only; a ``DiskToolCache`` row is `cleanable`). A worktree whose checks were not read yet still gets
+    /// one, in the plain style: pressing it reads everything first and shows
+    /// the confirm or the reasons it stays. The checks are read in one batch
+    /// for the first rows of an opening only, so waiting for them left every
+    /// other worktree with no button at all (2026-12-18, "nothing clickable").
+    public static func rowAction(
+        worktree: Bool, check: DiskRemoveCheck?, cleanable: Bool, leftovers: Bool, kept: Bool
+    ) -> DiskRowAction? {
+        if kept { return .clean }
+        if worktree, let check {
+            if check.removable { return .remove }
+            return !check.owners.isEmpty || !cleanable ? .kept : .clean
+        }
+        if worktree { return .unchecked(cleanable: cleanable) }
+        return cleanable || leftovers ? .clean : nil
+    }
+
     /// The rows that carry a size: a link row stands for a row listed elsewhere.
     public static func counted(_ items: [DiskItem]) -> [DiskItem] {
         items.filter { $0.ref.linkTarget == nil }
@@ -103,12 +150,38 @@ public enum DiskTab {
     }
 }
 
+/// A Disk row's action button: Remove for a worktree that may go, Kept for
+/// one that stays (it opens the reasons), Clean for build output or
+/// leftovers, and for a worktree not checked yet, Clean or Remove in the
+/// plain style, checked when pressed.
+public enum DiskRowAction: Equatable, Sendable {
+    case remove, kept, clean
+    case unchecked(cleanable: Bool)
+
+    public var title: String {
+        switch self {
+        case .remove: return "Remove"
+        case .kept: return "Kept"
+        case .clean: return "Clean"
+        case .unchecked(let cleanable): return cleanable ? "Clean" : "Remove"
+        }
+    }
+}
+
 /// The list's order, which moves at most once per opening (Gil, 2026-12-15:
-/// no layout shifts). Until every row has a size the list is by last touched,
-/// so a row's place does not depend on a number still arriving; the first time
-/// every row has one it is re-sorted by size, once. After that a new size
+/// no layout shifts). An opening whose rows already carry sizes (from the
+/// cache) is by size from its first draw: largest first, rows with no size
+/// yet after them by last touched, so the place of a size still arriving is
+/// already fixed. Only a list with no size at all (the very first population)
+/// starts by last touched, and is re-sorted by size once, when every row has
+/// a size or the opening's sizing pass has ended. After that a new size
 /// updates its row in place, a new row is added at the end and a gone row
 /// leaves.
+///
+/// Waiting for every row to be sized was the old rule, and on a Mac where
+/// agents add worktrees all day it never came: 222 of 505 rows had no size
+/// after three days, so the list stayed by touched with skeletons on top and
+/// the worktree checks behind Remove and Clean never ran (2026-12-18).
 public struct DiskTabOrder: Equatable, Sendable {
     public private(set) var ids: [String] = []
     public private(set) var bySize = false
@@ -116,11 +189,13 @@ public struct DiskTabOrder: Equatable, Sendable {
     public init() {}
 
     public mutating func update(_ items: [DiskItem], progress: DiskScanProgress) {
+        let anySized = items.contains { $0.size != nil }
         let complete =
             items.allSatisfy { $0.size != nil || $0.ref.linkTarget != nil }
             || (progress.stale == 0 && !progress.sizing)
+            || progress.passSeconds != nil
         let present = Set(items.map(\.id))
-        if !bySize, complete, !items.isEmpty {
+        if !bySize, (ids.isEmpty && anySized) || (complete && !items.isEmpty) {
             ids = Self.sorted(items, bySize: true)
             bySize = true
             return

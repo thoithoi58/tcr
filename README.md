@@ -83,6 +83,9 @@ Pick one (both refuse to overwrite an existing `claude` alias, function or base 
 - `tcr setup claude-settings` sets one key in `~/.claude/settings.json`, so every launch goes
   through tcr, but `claude` cannot reach Anthropic while tcr is stopped.
 
+To use the Claude Mac app on the pool, run `tcr setup claude-desktop` and reopen Claude. The app then
+keeps its chats and projects on your Mac, apart from the ones on claude.ai; `--remove` switches back.
+
 ### Verify what you build
 
 Get the source only from this repository or its [release page](https://github.com/thoithoi58/tcr/releases),
@@ -182,6 +185,7 @@ config file on its next request. Every flag is in [`docs/cli.md`](docs/cli.md).
 | `tcr sessions [--json]` | List the sessions the running proxy has seen in the last hour. The panel's Sessions and Tools tabs read the same feed. |
 | `tcr list --json` | Print every Claude account in claude-swap's list format, so CodexBar can show them. Never probes. |
 | `tcr wrap [--days N]` | A usage report from the local ledger: cost, tokens and cache-hit ratio, broken down by model, account and day, and by provider when the period holds Codex traffic. Needs no running proxy. |
+| `tcr cache [--days N]` | What the prompt cache cost, from the same ledger: which conversations grew large, which rebuilt their cache and why, and when starting fresh is cheaper. |
 | `tcr token <account>` | Print an account's access token to stdout, for piping. |
 | `tcr update` | Update `tcr` in place, from the checkout or the published installer. |
 
@@ -222,8 +226,9 @@ reads and cache writes. No OpenAI model has a built-in price, so a Codex request
 until [`pricing`](docs/configuration.md#pricing-and-usageretentiondays) names its model. A Kiro
 request, billed in credits, has no built-in price either. The
 panel shows today's spend, the burn rate over the last hour and the cache hit rate; the terminal
-dashboard shows no spend. The ledger reloads from disk when the proxy starts, so a restart does
-not reset the day. None of this is a bill: these accounts are subscriptions, and list price is the
+dashboard shows spend only against a daily limit. [`spendLimits`](docs/configuration.md#daily-spending-limits)
+sets that limit, per account or per session. The ledger reloads from disk when the proxy starts, so a
+restart does not reset the day. None of this is a bill: these accounts are subscriptions, and list price is the
 one unit you can compare across accounts, models and days. Traffic that could not be priced shows
 no figure rather than a zero, an account that served nothing shows a real zero, and a window
 holding both shows the priced part next to the count it could not price.

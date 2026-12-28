@@ -641,7 +641,8 @@ fn revalidation_fable_divert_keeps_the_pin() {
             now,
             Some("claude-fable-5"),
             Some(key),
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(other),
         "the revalidation serve routes the Fable request to an account that can \

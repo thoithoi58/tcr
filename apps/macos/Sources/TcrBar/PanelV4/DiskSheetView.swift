@@ -99,11 +99,36 @@ struct DiskSheetView: View {
                 [(true, "\(eligible.count) go")]
                     + (staying == 0 ? [] : [(false, "\(staying) stay: in use, or touched in the last day")]))
             buttons(confirm: eligible.isEmpty ? nil : "Delete \(eligible.count)", danger: true)
-        case .kept(let item, let kept, let refusals):
+        case .cacheClean(let item, let tool, let refusals):
+            if refusals.isEmpty {
+                title("sparkles", "Clean \(item.ref.name) with \(tool.program)?", tint: Tok.ink)
+                sub("\(tool.takes) Checked just now:")
+                checks([
+                    (true, "\(tool.program) says this folder is its cache"),
+                    (true, "\(tool.program) is not using it"),
+                ])
+                runs(tool.command)
+                buttons(confirm: "Clean", danger: false)
+            } else {
+                title("lock", "\(item.ref.name) stays for now", tint: Tok.near)
+                sub("TcrBar runs only \(tool.command), and not now:")
+                checks(refusals.map { (false, $0.description) })
+                buttons(confirm: nil, danger: false)
+            }
+        case .kept(let item, let kept, let refusals, let history):
             if refusals.isEmpty {
                 title("tray.and.arrow.up", "\(item.ref.name) was kept aside", tint: Tok.near)
                 sub("Moved aside to delete, then kept: \(kept.reason)")
                 runs(kept.path)
+                if history != 0 {
+                    checks([
+                        (
+                            false,
+                            history.map(DiskRemoveCheck.historyOnlyText)
+                                ?? "This worktree's history could not be read: Delete may lose commits"
+                        )
+                    ])
+                }
                 // Move back is the safe way out; Delete checks everything again.
                 HStack(spacing: V4.diskSheetButtonGap) {
                     Spacer(minLength: 0)
@@ -251,6 +276,9 @@ struct DiskActivityView: View {
             symbol = "trash"
         case .deleteLeftover:
             title = (entry.error == nil ? "Deleted " : "Could not delete ") + name
+            symbol = "sparkles"
+        case .cleanCache:
+            title = (entry.error == nil ? "Cleaned " : "Could not clean ") + "the \(name) cache"
             symbol = "sparkles"
         }
         let failed = entry.error != nil

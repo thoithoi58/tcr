@@ -57,6 +57,7 @@ fn served(manager: &Manager, now: OffsetDateTime, model: Option<&str>) -> Option
                     model,
                     None,
                     crate::base::provider::Provider::Anthropic,
+                    "/v1/messages",
                 )
             })
             .flatten()

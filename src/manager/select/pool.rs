@@ -309,9 +309,12 @@ impl Manager {
             return false;
         }
         let (now, now_ms) = (ask.now, ask.now_ms);
+        // The passes that reach past the soft gates still honour the daily spending limit, but
+        // only for a request that costs money.
+        let over_limit = ask.spends && account.spend_held_until_ms(now_ms).is_some();
         match pass {
-            // The lock bypasses every gate: `select_with_group` returns it before the pool.
-            PoolPass::Lock => ask.locked == Some(idx),
+            // The lock bypasses every other gate: `select_with_group` returns it before the pool.
+            PoolPass::Lock => ask.locked == Some(idx) && !over_limit,
             PoolPass::Paced | PoolPass::LeastLoaded => {
                 // Only the first pass narrows on the request's group; the soft fallback
                 // widens to the whole pool.
@@ -357,6 +360,9 @@ impl Manager {
                 {
                     return false;
                 }
+                if over_limit {
+                    return false;
+                }
                 let threshold = account.switch_threshold.unwrap_or(self.global_threshold);
                 // The shared (non-Fable) gates still apply in full — this pass
                 // relaxes ONLY the Fable-specific `7d_oi` prediction, never the
@@ -377,19 +383,22 @@ impl Manager {
             // `hard_ok` asks `serves` first, as `eligible` does: an account that cannot
             // answer the request is not an over-threshold candidate, it is no candidate.
             // `group: None` for the reason `select_revalidation` gives at its call.
-            PoolPass::Revalidation => Self::hard_ok(
-                account,
-                &ask.provider_ask,
-                self.global_threshold,
-                self.fable_weekly_threshold,
-                now,
-                now_ms,
-                ask.is_fable,
-                None,
-                &ask.groups.reserved,
-                &ask.groups.parked,
-                ask.warm,
-            ),
+            PoolPass::Revalidation => {
+                !over_limit
+                    && Self::hard_ok(
+                        account,
+                        &ask.provider_ask,
+                        self.global_threshold,
+                        self.fable_weekly_threshold,
+                        now,
+                        now_ms,
+                        ask.is_fable,
+                        None,
+                        &ask.groups.reserved,
+                        &ask.groups.parked,
+                        ask.warm,
+                    )
+            }
         }
     }
 

@@ -118,6 +118,9 @@ codex   HTTPS_PROXY=http://tcr-codex@127.0.0.1:<port>   CODEX_CA_CERTIFICATE=~/.
   |
   |-- every other /backend-api/ path, wham/usage included
           -> relayed under the client's own bearer, never pooled
+             (one opt-in exception: with codexPooledUsage on, GET wham/usage is answered
+              with the usage of an account the pool can serve from; claudePooledUsage does
+              the same for Claude Code's GET /api/oauth/usage)
 ```
 
 Three details of the `codex` client shape that path. The citations are to
@@ -242,8 +245,9 @@ the next request takes the normal pick above and is re-pinned where it lands, lo
 `affinity: re-pin session … (cache cold: idle Ns)`. Without this, a conversation resumed
 after a break went back to the account it started on, over one whose week was about to
 expire unspent. The thinking hold is released this way only for a model whose thinking reads
-on any account (Opus 5.5). An advisor result, server-side thread state, or Sonnet 5.5 and
-Haiku 5.5 thinking stays held, because another account cannot read it.
+on any account (Opus 5.5). An advisor result, server-side thread state, or Opus 5.6,
+Sonnet 5.6, Sonnet 5.5 and Haiku 5.5 thinking stays held, because another organization cannot
+read it.
 
 ### Session-affinity pins survive a restart
 
@@ -362,7 +366,7 @@ follow `XDG_CONFIG_HOME`. The cache directory is `$XDG_CACHE_HOME/tcr` when that
 | `<cache>/session-affinity.json` | Which session is pinned to which account | `0600` |
 | `<cache>/session-wire.json` | The Sessions and Tools lists, including up to 120 characters of each slow or running tool call's command | `0600` |
 | `<cache>/peer-state.json` | Peers only: what the proxy has learned about other Macs | `0600` |
-| `<cache>/usage/<UTC-date>.jsonl` | The usage ledger behind `tcr wrap` and the spend figures, one line per request, 90 days by default | directory `0700`, files `0600` |
+| `<cache>/usage/<UTC-date>.jsonl` | The usage ledger behind `tcr wrap`, `tcr cache` and the spend figures, one line per request (account, model, token counts, a session number and `cv`, which of the session's conversations it was; never any text), 90 days by default | directory `0700`, files `0600` |
 | `<cache>/logs/tcr.log.<date>` | The server log, which names accounts by email. Five daily files are kept | directory `0700` |
 
 TcrBar adds three things of its own: `/Applications/TcrBar.app`, which carries its own copy

@@ -921,6 +921,69 @@ fn stable_session_key(
     prefix_session_key(system, tools).map(|key| (key, SessionKind::Prefix))
 }
 
+/// The header in which Claude Code names the subagent a request belongs to. Its main
+/// conversation sends none.
+const CLAUDE_CODE_AGENT_HEADER: &str = "x-claude-code-agent-id";
+
+/// The first Claude Code release whose subagents send [`CLAUDE_CODE_AGENT_HEADER`]
+/// (its changelog, 2.1.139). Before it, a request without the header may be either.
+const CLAUDE_CODE_NAMES_AGENTS_SINCE: (u32, u32, u32) = (2, 1, 139);
+
+/// Which conversation of its session a request belongs to, for the usage ledger's `cv`: 0 for
+/// the main one, a short hash of the agent id for a subagent's. `None` when that cannot be
+/// told: the session key does not come from one client session (a team's API key, a hashed
+/// prompt), the client is not one that names its subagents, or the id cannot be read.
+///
+/// A Codex session id already names one conversation, so its requests are all 0. Accounting
+/// only: nothing routes on it.
+fn conversation_key(
+    headers: &HeaderMap,
+    body: &crate::records::request_body::RequestBody,
+    session_key: Option<u64>,
+    path: &str,
+) -> Option<u32> {
+    const MAIN: u32 = 0;
+    let session = session_key?;
+    match Provider::of_path(path) {
+        Provider::Codex => codex_session_id(headers).map(|_| MAIN),
+        Provider::Kiro => None,
+        Provider::Anthropic => {
+            if stable_hash("uid:", body.affinity_user_id()?) != session {
+                return None;
+            }
+            match headers.get(CLAUDE_CODE_AGENT_HEADER) {
+                // A header that cannot be read names a subagent all the same, so it is not the
+                // main conversation's.
+                Some(value) => value
+                    .to_str()
+                    .ok()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(|id| (stable_hash("agent:", id) as u32).max(1)),
+                None => claude_code_version(headers)
+                    .is_some_and(|version| version >= CLAUDE_CODE_NAMES_AGENTS_SINCE)
+                    .then_some(MAIN),
+            }
+        }
+    }
+}
+
+/// The version in a `claude-cli/<major>.<minor>.<patch> (...)` user agent.
+fn claude_code_version(headers: &HeaderMap) -> Option<(u32, u32, u32)> {
+    let agent = headers.get(USER_AGENT)?.to_str().ok()?;
+    let version = agent
+        .strip_prefix("claude-cli/")?
+        .split_whitespace()
+        .next()?;
+    let mut parts = version.split('.').map(|part| {
+        let digits = part
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(part.len());
+        part[..digits].parse().ok()
+    });
+    Some((parts.next()??, parts.next()??, parts.next()??))
+}
+
 /// Path of the read-only live-status endpoint [`status_handler`] serves.
 ///
 /// The `_tcr/` prefix is what makes the route safe to add to a transparent
@@ -1947,6 +2010,7 @@ async fn status_handler(
             let (connects, requests) = manager.unkeyed_wire();
             (mode, connects, requests)
         }),
+        spend_limits_error: manager.spend_limits_unread(),
         // Read on the blocking pool and kept for two seconds (`crate::stores::heat`), so a
         // burst of status requests costs one SMC read and none of it runs on this
         // worker. Absent where there is no AppleSMC.
@@ -4045,6 +4109,21 @@ async fn handle_request(
         },
     };
     if let Some(mode) = relay {
+        //     One relayed call may be answered by the pool instead: a client's own usage
+        //     read, when its provider's key is on ([`pooled_usage`]). The read must carry
+        //     the client's bearer, so a call that came without one still leaves without
+        //     one, and must name no routing of its own. `None` from it is "relay as before".
+        if mode == RelayMode::ClientCredential
+            && method == Method::GET
+            && provider.usage_path() == Some(path.as_str())
+            && client_bearer.is_some()
+            && !names_codex_routing(&req_headers)
+            && manager.pooled_usage_enabled(provider)
+            && let Some(answer) =
+                pooled_usage(&manager, provider, &path_and_query, &req_headers).await
+        {
+            return answer;
+        }
         return relay_upstream(
             &manager,
             mode,
@@ -4215,7 +4294,29 @@ async fn handle_request(
         },
         None => (None, SessionKind::Fallback),
     };
+    let conversation = conversation_key(&req_headers, &request, session_key, &path);
     timing.describe(request_model.as_deref(), session_key);
+
+    // The session's daily spending limit, before anything of this request is counted or sent.
+    // Only a key made from the client's own identity names one session: a prefix key is shared
+    // by every client that sends the same prompt. A relayed request belongs to a session on
+    // another Mac, whose owner is not this config's.
+    let relayed = req_headers.contains_key(RELAYED_HEADER_NAME);
+    if let (Some(key), SessionKind::Stable, false) = (session_key, session_kind, relayed)
+        && method == Method::POST
+        && provider.path_spends(&path)
+        && let Some(over) = manager.session_over_limit(key, crate::now_ms())
+    {
+        return spend_refusal(
+            provider,
+            format!(
+                "tcr: this session reached its daily spending limit: ${:.2} of ${:.2} today. \
+                 Raise spendLimits.sessionDailyUsd in the tcr config to go on; no restart is \
+                 needed.",
+                over.spent_usd, over.limit_usd
+            ),
+        );
+    }
 
     // Whether THIS request asked Anthropic's cache for the extended 1h window, read
     // off the one parse above. Two consumers: the persisted pin's TTL just below, and
@@ -4330,8 +4431,9 @@ async fn handle_request(
     //    warm prompt cache, which is what `switch_warning` tells the client a move costs.
     //  - Sonnet 5.5 and Haiku 5.5 keep it on another seat in the minting account's org, and on an
     //    account in another org DROP it silently: a 200, no error, the earlier reasoning gone,
-    //    and nothing for the client to recover from. Hence the release below prefers a same-org
-    //    seat for those two (`same_org_release`, `crate::base::model::thinking_is_org_bound`).
+    //    and nothing for the client to recover from. Opus 5.6 and Sonnet 5.6 are documented to
+    //    do the same. Hence the release below prefers a same-org seat for all four
+    //    (`same_org_release`, `crate::base::model::thinking_is_org_bound`).
     //
     // The advisor and thread-state rejections are not fatal. Claude Code recovers from each in
     // one extra round trip: it strips the advisor blocks, or replays the full history as a new
@@ -4669,10 +4771,20 @@ async fn handle_request(
             // JS original's inline-wait-retry (L3). Real exhaustion (quota
             // windows / long holds) has soonest_free >> the ceiling →
             // soft_wait_secs returns None → fall through to the honest 429.
+            let own_account = bound_to.or_else(|| {
+                manager.spend_held_home(
+                    &wants.provider,
+                    session_key,
+                    request_group.as_deref(),
+                    strict_group,
+                    crate::now_ms(),
+                )
+            });
             if let Some(secs) = soft_wait_secs(
-                match (bound_to, strict_group) {
-                    // Bound history: the one account it may use is the only
-                    // clock that matters, for the same reason as the group arm.
+                match (own_account, strict_group) {
+                    // Bound history, or a conversation that may go on using an account at its
+                    // daily spending limit: the one account it waits for is the only clock
+                    // that matters, for the same reason as the group arm.
                     (Some(idx), _) => {
                         manager
                             .exhaustion_hint_for_account(now, request_is_fable, idx)
@@ -4757,10 +4869,11 @@ async fn handle_request(
                     &manager,
                     now,
                     servable_account_count,
-                    request_is_fable,
+                    wants,
                     provider,
                     strict_group,
                     bound_to,
+                    relayed,
                     fallback_ask.as_ref(),
                     kiro_cannot_bridge,
                 )
@@ -4864,10 +4977,11 @@ async fn handle_request(
                         &manager,
                         now,
                         servable_account_count,
-                        request_is_fable,
+                        wants,
                         provider,
                         strict_group,
                         bound_to,
+                        relayed,
                         fallback_ask.as_ref(),
                         kiro_cannot_bridge,
                     )
@@ -6414,6 +6528,7 @@ async fn handle_request(
                 account_name: account_name.clone(),
                 path: path.clone(),
                 session_key,
+                conversation,
                 wire_session_id: wire_session_id.clone(),
                 request_model: request_model.clone(),
                 extended_ttl,
@@ -6758,6 +6873,7 @@ async fn handle_request(
                     account_name: account_name.clone(),
                     path: path.clone(),
                     session_key,
+                    conversation,
                     wire_session_id: wire_session_id.clone(),
                     request_model: request_model.clone(),
                     extended_ttl,
@@ -6801,6 +6917,12 @@ async fn handle_request(
         bound_to,
         strict_group,
     ) {
+        return answer;
+    }
+    if bound_to.is_none()
+        && !relayed
+        && let Some(answer) = spend_limit_answer(&manager, now, wants, provider, strict_group)
+    {
         return answer;
     }
     exhausted_response(
@@ -7500,6 +7622,132 @@ static RELAY_CLIENT: std::sync::LazyLock<crate::clients::wake::SleepAwareClient<
             build_relay_client(relay_client_builder())
         })
     });
+
+/// A client's own usage read ([`Provider::usage_path`]), answered by an account the pool can
+/// serve from. Why, and why it is opt-in: [`config::Config::codex_pooled_usage_enabled`] and
+/// [`config::Config::claude_pooled_usage_enabled`].
+///
+/// The account is the first one [`Manager::routing_candidates`] names for a new model call:
+/// the same read-only question `tcr routing` asks, so this answer and the routing document
+/// cannot disagree about whether the pool can serve. The read leaves the way a pooled model
+/// call does (the pooled bearer, and for Codex its own account's id beside it) and comes back
+/// the way one does ([`ServedBy::PooledAccount`]: none of the serving account's quota
+/// headers), its body without the fields that belong to the serving login alone
+/// ([`usage_owner_fields`]).
+///
+/// It spends nothing the rotation owns, as a relay spends nothing: no `select`, no in-flight
+/// slot, no throttle token, no pin, no `record_served`. A usage endpoint runs no inference.
+///
+/// `None` hands the read back to the client-credential relay, so the client's own login
+/// answers as it does with the key off. That is every case in which no pooled account's
+/// usage can be read: no account can serve, the one that can has no usable token, the
+/// backend refused the pooled read, the read failed in transport, or its body is not a JSON
+/// object. A refusal is never forwarded: it describes the pooled login, and the client would
+/// read it as its own. Each fallback logs at debug: a client polls this, and a line per poll
+/// would say one thing all day.
+async fn pooled_usage(
+    manager: &Manager,
+    provider: Provider,
+    path_and_query: &str,
+    req_headers: &HeaderMap,
+) -> Option<Response> {
+    let found = manager.routing_candidates(
+        OffsetDateTime::now_utc(),
+        None,
+        provider,
+        provider.model_call_path(),
+        None,
+    );
+    found.pass?;
+    let idx = *found.accounts.first()?;
+    manager.ensure_fresh(idx).await;
+    if manager.account_status(idx) == Some(AccountStatus::Error) {
+        return None;
+    }
+    let token = manager.access_token(idx)?;
+    let headers = match provider {
+        Provider::Anthropic => build_upstream_headers(req_headers, &token),
+        Provider::Codex => {
+            let id = manager.codex_account_id(idx);
+            build_codex_upstream_headers(req_headers, &token, id.as_deref())
+        }
+        // Kiro has no usage path ([`Provider::usage_path`]).
+        Provider::Kiro => return None,
+    };
+    let client = relay_client()?;
+    let url = format!("{}{}", manager.upstream_for(provider), path_and_query);
+    let account = manager.account_name(idx).unwrap_or_default();
+    let resp = match client.get(&url).headers(headers).send().await {
+        Ok(resp) => resp,
+        Err(err) => {
+            tracing::debug!(
+                account = %account,
+                error = ?err,
+                "pooled usage read failed in transport; relaying on the client's own login"
+            );
+            return None;
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        tracing::debug!(
+            account = %account,
+            status = status.as_u16(),
+            "pooled usage read refused; relaying on the client's own login"
+        );
+        return None;
+    }
+    let up_headers = resp.headers().clone();
+    let Ok(bytes) = read_capped_body(resp.bytes_stream(), MAX_BODY_BYTES).await else {
+        tracing::debug!(
+            account = %account,
+            "pooled usage read's body could not be read; relaying on the client's own login"
+        );
+        return None;
+    };
+    let Some(body) = strip_usage_owner(provider, &bytes) else {
+        tracing::debug!(
+            account = %account,
+            "pooled usage read's body is not a JSON object; relaying on the client's own login"
+        );
+        return None;
+    };
+    tracing::debug!(account = %account, "usage read answered by a pooled account");
+    Some(build_response(
+        status,
+        &up_headers,
+        Body::from(body),
+        ServedBy::PooledAccount,
+    ))
+}
+
+/// The top-level fields of a usage answer that belong to the login it was read on, and say
+/// nothing about how much a client may send.
+///
+/// Codex names that login in the first three. The rest, for both, are the banked resets it
+/// holds, which the client offers to spend: the spend (Codex's `POST
+/// /backend-api/wham/rate-limit-reset-credits/consume`, Claude's `POST
+/// /api/organizations/<org>/reset_rate_limits`) goes out on the CLIENT's own login, so a
+/// pooled account's bank would have the client spend a reset of its own, or one it does not
+/// hold. Claude's `cedar_ember` is that bank ([`crate::records::claude_resets`]); its usage
+/// answer named no login when measured (2026-12-26). `codex` reads all four as optional.
+const fn usage_owner_fields(provider: Provider) -> &'static [&'static str] {
+    match provider {
+        Provider::Anthropic => &["cedar_ember"],
+        Provider::Codex => &["user_id", "account_id", "email", "rate_limit_reset_credits"],
+        Provider::Kiro => &[],
+    }
+}
+
+/// A pooled usage answer's body without [`usage_owner_fields`]. `None` when it is not a JSON
+/// object: what cannot be read cannot be shown to name nobody, so it is not forwarded.
+fn strip_usage_owner(provider: Provider, body: &[u8]) -> Option<String> {
+    let mut usage: serde_json::Map<String, Value> = serde_json::from_slice(body).ok()?;
+    for field in usage_owner_fields(provider) {
+        usage.remove(*field);
+    }
+    Some(Value::Object(usage).to_string())
+}
 
 /// Forward a request upstream WITHOUT touching account rotation — see the `1c`
 /// block in [`handle`] for which requests land here and why.
@@ -9019,14 +9267,19 @@ fn quiet_error_response(
 /// Codex path (`peer::serve::serve_is_allowed_for_path`), because Codex is not
 /// lent over the mesh in this version. Its 429 is Codex-shaped; see
 /// [`exhausted_response`].
+///
+/// Accounts held out by the daily spending limit are answered by [`spend_limit_answer`], after
+/// the provider. A **relayed** request keeps the 429: its words would tell a borrower to edit a
+/// config that is not theirs.
 async fn exhausted_or_fallback(
     manager: &Manager,
     now: OffsetDateTime,
     provider_account_count: usize,
-    is_fable: bool,
+    wants: Wants<'_>,
     provider: Provider,
     strict_group: Option<&str>,
     bound_to: Option<usize>,
+    relayed: bool,
     ask: Option<&fallback::Ask<'_>>,
     kiro_cannot_bridge: bool,
 ) -> Response {
@@ -9069,15 +9322,93 @@ async fn exhausted_or_fallback(
         )
         .respond(provider);
     }
+    if bound_to.is_none()
+        && !relayed
+        && let Some(answer) = spend_limit_answer(manager, now, wants, provider, strict_group)
+    {
+        return answer;
+    }
     exhausted_response(
         manager,
         now,
         provider_account_count,
-        is_fable,
+        wants.is_fable,
         provider,
         strict_group,
         bound_to,
     )
+}
+
+/// The refusal of a request a daily spending limit stops, with no `retry-after`: waiting does
+/// not lift it before midnight.
+///
+/// 402 `billing_error` for Claude Code, measured against 2.1.355: it sends the request once,
+/// prints `API Error: 402 <message>` and ends the turn. A 429 it retries with nothing on screen,
+/// a 400 it sent twelve times. Codex gets the 400 its other final refusals carry.
+fn spend_refusal(provider: Provider, message: String) -> Response {
+    let status = match provider {
+        Provider::Anthropic => StatusCode::PAYMENT_REQUIRED,
+        Provider::Codex | Provider::Kiro => StatusCode::BAD_REQUEST,
+    };
+    ClientError::new(status, ErrorKind::Billing, message).respond(provider)
+}
+
+/// The answer to a request no account took, when the daily spending limits are why; `None`
+/// leaves it to [`exhausted_response`].
+///
+/// A conversation that may go on using an account at its limit waits for that one account, so
+/// it gets a 429 timed on it. Any other request gets [`spend_refusal`], and only when every
+/// account it could use is out for the day and nothing frees within the wait a client accepts
+/// ([`CLIENT_RETRY_AFTER_MAX_SECS`]).
+fn spend_limit_answer(
+    manager: &Manager,
+    now: OffsetDateTime,
+    wants: Wants<'_>,
+    provider: Provider,
+    strict_group: Option<&str>,
+) -> Option<Response> {
+    if let Some(home) = manager.spend_held_home(
+        &wants.provider,
+        wants.session_key,
+        wants.group,
+        strict_group,
+        crate::now_ms(),
+    ) {
+        let hint = manager.exhaustion_hint_for_account(now, wants.is_fable, home);
+        return Some(
+            ClientError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorKind::RateLimit,
+                format!(
+                    "tcr: the account this conversation is on is briefly unavailable{}. Retry in \
+                     {}s.",
+                    describe_gates(&hint.gated),
+                    hint.retry_after
+                ),
+            )
+            .retry_after(advertised_retry_after(&hint))
+            .respond(provider),
+        );
+    }
+    let gated = manager.spend_limits_refuse(
+        now,
+        wants.is_fable,
+        wants.provider,
+        wants.path,
+        wants.target,
+        strict_group,
+        wants.group,
+        time::Duration::seconds(CLIENT_RETRY_AFTER_MAX_SECS),
+    )?;
+    Some(spend_refusal(
+        provider,
+        format!(
+            "tcr: no account can take this request{}. Raise spendLimits in the tcr config to go \
+             on; no restart is needed. The count starts again at midnight on the machine tcr runs \
+             on.",
+            describe_gates(&gated)
+        ),
+    ))
 }
 
 /// 429 with a fleet-wide `retry-after` hint when no account is currently usable.
@@ -9375,7 +9706,8 @@ const fn unified_claim_for(reason: GateReason) -> Option<&'static str> {
         | GateReason::Rejected
         | GateReason::Disabled
         | GateReason::Reserved
-        | GateReason::Parked => None,
+        | GateReason::Parked
+        | GateReason::SpendLimit => None,
     }
 }
 

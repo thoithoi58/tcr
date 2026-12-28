@@ -324,6 +324,59 @@ fn a_setup_directory_others_can_open_is_refused() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("mode 0700"));
 }
 
+/// The prefix's first line picks the shell that starts it, never what a command sees:
+/// the same script under `/bin/sh` gives the same output, status and environment,
+/// names that are not shell identifiers (an exported bash function) included.
+#[test]
+fn shell_prefix_runs_a_command_as_the_same_script_under_sh_does() {
+    let fixture = AgentFixture::new();
+    let output = fixture.run(
+        r#"
+sed -n 1p "$CLAUDE_CODE_SHELL_PREFIX"
+{ echo '#!/bin/sh'; sed 1d "$CLAUDE_CODE_SHELL_PREFIX"; } > "$HOME/under-sh"
+chmod 700 "$HOME/under-sh"
+cat > "$HOME/command" <<'COMMAND'
+printf '<%s>' "a  b" 'c "d" e' "it's" '$HOME' "$HOME" '*' 'x;y|z&'; echo
+while IFS= read -r line; do printf '[%s]\n' "$line"; done
+env | LC_ALL=C sort | grep -v '^_='
+echo complaint >&2
+exit 37
+COMMAND
+run() {
+    status=0
+    printf 'one\n  two  "three"\n' | env 'BASH_FUNC_greet%%=() { echo hi; }' 'dotted.name=kept value' \
+        CLAUDE_CODE_SHELL=/bin/bash "$1" "$(cat "$HOME/command")" > "$2" 2>&1 || status=$?
+    echo "status=$status" >> "$2"
+}
+run "$CLAUDE_CODE_SHELL_PREFIX" "$HOME/new"
+run "$HOME/under-sh" "$HOME/old"
+diff "$HOME/old" "$HOME/new"
+cat "$HOME/new"
+"#,
+    );
+    let out = String::from_utf8_lossy(&output.stdout);
+    let first = if cfg!(target_os = "macos") {
+        "#!/bin/bash --posix\n"
+    } else {
+        "#!/bin/sh\n"
+    };
+    assert!(out.starts_with(first), "{out}");
+    for expected in [
+        r#"<a  b><c "d" e><it's><$HOME>"#,
+        "<*><x;y|z&>\n[one]\n[  two  \"three\"]\n",
+        "complaint\n",
+        "status=37\n",
+    ] {
+        assert!(out.contains(expected), "missing {expected}: {out}");
+    }
+    // Linux's /bin/sh is often dash, which drops these names under either launcher.
+    if cfg!(target_os = "macos") {
+        for expected in ["BASH_FUNC_greet%%=", "dotted.name=kept value"] {
+            assert!(out.contains(expected), "missing {expected}: {out}");
+        }
+    }
+}
+
 /// tcr starts without the `CLAUDE_CODE_SHELL` that Claude reads from `settings.json`,
 /// so the prefix must take it from the command's own environment, and fall back
 /// to the launch-time shell when it is unset or names no runnable bash/zsh.
@@ -1048,4 +1101,60 @@ printf 'nested-codex-pooled\n'
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("nested-codex-pooled"), "stdout={stdout}");
+}
+
+/// A headless `claude` gets its own login from `tcr run`, scopes included, so a Keychain
+/// read that times out on a loaded Mac cannot end it with "Not logged in". An interactive
+/// one is left to read the login itself.
+#[test]
+fn a_headless_claude_is_handed_its_own_login_and_an_interactive_one_is_not() {
+    let scratch = tempfile::tempdir().unwrap();
+    let home = scratch.path();
+    let status = StatusStub::new();
+    let port = status.listener.local_addr().unwrap().port();
+    let config = home.join("config.json");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"proxy": {{"port": {port}}}, "claudeCodeImport": false,
+                "accounts": [{{"name": "alice@example.com", "accessToken": "fixture-claude"}}]}}"#
+        ),
+    )
+    .unwrap();
+    let login = home.join("login.json");
+    std::fs::write(
+        &login,
+        r#"{"claudeAiOauth": {"accessToken": "fixture-login", "expiresAt": 4102444800000,
+            "scopes": ["user:inference", "user:mcp_servers"]}}"#,
+    )
+    .unwrap();
+    let claude = home.join("claude");
+    script(
+        &claude,
+        r#"printf '%s|%s' "${CLAUDE_CODE_OAUTH_TOKEN-unset}" "${CLAUDE_CODE_OAUTH_SCOPES-unset}""#,
+    );
+    let launch = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tcr"))
+            .args(["run", "--config"])
+            .arg(&config)
+            .arg("--")
+            .args(args)
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/bash")
+            .env("TCR_CLAUDE_BIN", &claude)
+            .env("TCR_CLAUDE_CODE_CREDENTIALS", &login)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        assert!(!stderr.contains("fixture-login"), "{stderr}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    assert_eq!(
+        launch(&["-p", "hi"]),
+        "fixture-login|user:inference user:mcp_servers"
+    );
+    assert_eq!(launch(&["--resume"]), "unset|unset");
 }

@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use tcr_status_wire::SpendLimitState;
 use time::OffsetDateTime;
 
 use super::{import_claude_code_login_if_empty, load_config, warn_if_no_accounts};
@@ -297,7 +298,10 @@ fn cache_hit_ratio(a: &AccountSnapshot, source: StatusSource) -> Option<f64> {
 /// and not measured yet. A reading left over for a window the plan no longer
 /// reports does not bring the window back: what the plan reports decides.
 ///
-/// After `parked_groups=` a Codex row ends with what only it can say, in this
+/// An account with a daily spending limit says how much of it is spent after `parked_groups=`
+/// ([`spend_tokens`]).
+///
+/// After that a Codex row ends with what only it can say, in this
 /// order and each only when it has something to say ([`codex_tail`]): why its
 /// login died, the limit ChatGPT says it reached, a reached spend control, its
 /// credits, that it is unreachable while reserved (a Codex request carries no
@@ -305,10 +309,19 @@ fn cache_hit_ratio(a: &AccountSnapshot, source: StatusSource) -> Option<f64> {
 /// ChatGPT workspace id. That last one is what tells two rows apart that share
 /// one email in two ChatGPT workspaces.
 pub fn render_accounts(snapshot: &StatsSnapshot, source: StatusSource) -> String {
+    render_accounts_at(OffsetDateTime::now_utc(), snapshot, source)
+}
+
+/// [`render_accounts`] at a given clock, which decides the resets still ahead and whether a
+/// usage offer is running, so a test can pin a line's bytes.
+pub(super) fn render_accounts_at(
+    now: OffsetDateTime,
+    snapshot: &StatsSnapshot,
+    source: StatusSource,
+) -> String {
     if snapshot.accounts.is_empty() {
         return "no accounts configured\n".to_string();
     }
-    let now = OffsetDateTime::now_utc();
     let mut out = String::new();
     for a in &snapshot.accounts {
         let provider = match a.provider {
@@ -419,12 +432,19 @@ pub fn render_accounts(snapshot: &StatsSnapshot, source: StatusSource) -> String
             Some(label) => format!(" plan={label}"),
             None => String::new(),
         };
+        // A usage offer running on the plan, greppable via `usage_promo=2x`. Omitted when
+        // none is, like `groups=` above.
+        let usage_promo = match a.usage_promo(now) {
+            Some(promo) => format!(" usage_promo={}x", promo.multiplier),
+            None => String::new(),
+        };
         out.push_str(&format!(
-            "account {}{} priority={}{} {} {}{}{} state={} status={}{} probe={}{}{}{}{}{}{}{}\n",
+            "account {}{} priority={}{}{} {} {}{}{} state={} status={}{} probe={}{}{}{}{}{}{}{}{}\n",
             a.name,
             provider,
             a.priority,
             plan,
+            usage_promo,
             five_hour,
             seven_day,
             fable,
@@ -439,10 +459,37 @@ pub fn render_accounts(snapshot: &StatsSnapshot, source: StatusSource) -> String
             groups,
             reserved_groups,
             parked_groups,
+            spend_tokens(a.usage.as_ref()),
             codex_tail(a),
         ));
     }
     out
+}
+
+/// ` spend=$41.20/$50.00 spend_state=near` for an account with a daily limit, nothing without
+/// one. The spend is today's list-price cost, `not-known` when tcr has a price for none of
+/// today's requests; `unpriced_today=` counts the requests that cost leaves out.
+fn spend_tokens(usage: Option<&tcr_status_wire::UsageRow>) -> String {
+    let Some((usage, limit)) = usage.and_then(|usage| Some((usage, usage.spend_limit?))) else {
+        return String::new();
+    };
+    let spent = match usage.today.cost_usd {
+        Some(cost) => format!("${cost:.2}"),
+        None => "not-known".to_owned(),
+    };
+    let state = match limit.state {
+        SpendLimitState::Ok => "ok",
+        SpendLimitState::Near => "near",
+        SpendLimitState::Reached => "reached",
+    };
+    let unpriced = match usage.today.unpriced_requests {
+        0 => String::new(),
+        n => format!(" unpriced_today={n}"),
+    };
+    format!(
+        " spend={spent}/${:.2} spend_state={state}{unpriced}",
+        limit.limit_usd
+    )
 }
 
 /// `{label}=none` for a Codex row whose plan reported its usage windows without `window`
@@ -1110,6 +1157,7 @@ pub(super) fn account_status_rows_at(
                 // profiled: a fabricated label would defeat the entire point of
                 // a field whose job is telling two identically-named rows apart.
                 plan: a.plan_label(),
+                usage_promo: a.usage_promo(now),
                 // The org, so a client can SHOW which one this row belongs to.
                 // It is not how the row is addressed — the name is. Real on
                 // both paths, like `groups`.

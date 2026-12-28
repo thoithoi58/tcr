@@ -153,6 +153,11 @@ pub enum GateReason {
     /// [`Self::Disabled`] on its own, so the panel never says a row is
     /// parked-by-group when it was parked by hand.
     Parked,
+    /// The account spent its daily limit (`spendLimits` in the config), so it takes no new
+    /// conversation until local midnight. One already on it goes on unless the limit is
+    /// `hard`. [`crate::manager::Manager::account_gate`] never answers this: the callers that
+    /// ask about new conversations add it (`Manager::with_spend_gate`).
+    SpendLimit,
 }
 
 /// What a gate means, in words a person reads after an account count or after "out".
@@ -170,6 +175,7 @@ pub(crate) const fn gate_phrase(reason: GateReason) -> &'static str {
         GateReason::Disabled => "disabled",
         GateReason::Reserved => "reserved for another group",
         GateReason::Parked => "in a parked group",
+        GateReason::SpendLimit => "at the daily spending limit",
     }
 }
 
@@ -451,6 +457,19 @@ impl AccountSnapshot {
             Provider::Codex => tcr_status_wire::codex_plan_label(self.organization_type.as_deref()),
             // Kiro: its plan label is wired in a later task.
             Provider::Kiro => None,
+        }
+    }
+
+    /// The usage offer running on this account's plan at `now`
+    /// ([`tcr_status_wire::usage_promo`]). `None` on a Codex or Kiro account, whose
+    /// plan it is not about.
+    pub fn usage_promo(&self, now: OffsetDateTime) -> Option<tcr_status_wire::UsagePromo> {
+        match self.provider {
+            Provider::Anthropic => tcr_status_wire::usage_promo(
+                self.organization_type.as_deref(),
+                now.unix_timestamp() * 1000,
+            ),
+            Provider::Codex | Provider::Kiro => None,
         }
     }
 

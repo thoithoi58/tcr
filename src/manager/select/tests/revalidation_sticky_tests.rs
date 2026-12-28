@@ -47,6 +47,7 @@ fn revalidation_fallback_reuses_the_episode_sticky_destination() {
             None,
             Some(key),
             crate::base::provider::Provider::Anthropic,
+            "/v1/messages",
         )
         .expect("an un-held alternate serves this revalidation request");
     assert_eq!(

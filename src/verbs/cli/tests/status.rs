@@ -225,6 +225,7 @@ fn claude_only_status_text(claude_verdict: Option<&str>) -> String {
     .into_iter()
     .collect();
     render_status_text(&StatusText {
+        now: outside_any_offer(),
         snapshot: &snapshot,
         source: StatusSource::Live,
         server_build: Some(&server),
@@ -235,7 +236,35 @@ fn claude_only_status_text(claude_verdict: Option<&str>) -> String {
         // Not pooled, and a Claude-only fleet still prints no Codex line.
         codex_route: Some(&mitm_off_route()),
         holds_codex: holds_provider(&snapshot, Provider::Codex),
+        spend_limits_error: None,
     })
+}
+
+/// A `spendLimits` block that does not read is said above the header, in the words the
+/// serving process gave.
+#[test]
+fn an_unread_spend_block_is_said_above_the_header() {
+    let (snapshot, _) = status_contract_snapshot();
+    let build = BuildInfo::current();
+    let text = render_status_text(&StatusText {
+        now: outside_any_offer(),
+        snapshot: &snapshot,
+        source: StatusSource::Live,
+        server_build: Some(&build),
+        client_build: &build,
+        http1_only: false,
+        group_colors: &std::collections::BTreeMap::new(),
+        claude_verdict: None,
+        codex_route: Some(&pooled_route()),
+        holds_codex: false,
+        spend_limits_error: Some("spendLimits.hard: not a bool; no spending limit is in force"),
+    });
+    assert_eq!(
+        text.lines().next(),
+        Some(
+            "spendLimits was not read: spendLimits.hard: not a bool; no spending limit is in force"
+        )
+    );
 }
 
 /// The bytes `tcr status` prints for a fleet with no Codex account, pinned before the
@@ -347,6 +376,7 @@ fn status_text_of(
         built_at: "2026-01-01T00:00:00Z".to_string(),
     };
     render_status_text(&StatusText {
+        now: outside_any_offer(),
         snapshot,
         source: StatusSource::Live,
         server_build: Some(&build),
@@ -356,6 +386,7 @@ fn status_text_of(
         claude_verdict: claude_verdict.map(str::to_string),
         codex_route: Some(codex_route),
         holds_codex: holds_provider(snapshot, Provider::Codex),
+        spend_limits_error: None,
     })
 }
 
@@ -725,6 +756,7 @@ fn the_eligible_header_prints_only_in_mixed_fleets() {
         upstream: None,
     };
     let text = render_status_text(&StatusText {
+        now: outside_any_offer(),
         snapshot: &snapshot_of(all),
         source: StatusSource::Live,
         server_build: Some(&build("abc1234")),
@@ -734,6 +766,7 @@ fn the_eligible_header_prints_only_in_mixed_fleets() {
         claude_verdict: None,
         codex_route: Some(&pooled),
         holds_codex: true,
+        spend_limits_error: None,
     });
     let header = text
         .lines()

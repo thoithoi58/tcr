@@ -66,6 +66,7 @@ impl Manager {
         model: Option<&str>,
         affinity: Option<u64>,
         provider_ask: impl Into<crate::base::provider::ProviderAsk<'a>>,
+        path: &str,
     ) -> Option<usize> {
         let provider_ask = provider_ask.into();
         let provider = provider_ask.provider;
@@ -112,6 +113,13 @@ impl Manager {
             // A locked provider never reaches this fallback: the proxy answers it first.
             locked: None,
             warm,
+            spends: provider.path_spends(path),
+        };
+        // The session's own account keeps it at the daily spending limit, unless that limit is
+        // hard, which `hard_ok` asks.
+        let pin_ask = PoolAsk {
+            spends: false,
+            ..ask
         };
         // `tried` gates SERVING and nothing else, so it is part of this predicate: the pin
         // already failed THIS request upstream when it is in `tried`, so it cannot answer it.
@@ -145,7 +153,10 @@ impl Manager {
                     .unwrap_or_else(PoisonError::into_inner);
                 // Whether the PIN MOVES is decided below, on ACCOUNT-level evidence
                 // alone — see the comment there.
-                if accounts.get(idx).is_some_and(|a| servable(idx, a)) {
+                if accounts
+                    .get(idx)
+                    .is_some_and(|a| self.pool_candidate(PoolPass::Revalidation, idx, a, &pin_ask))
+                {
                     self.serve_pinned_over_threshold(&mut accounts, idx, now, is_fable);
                     return Some(idx);
                 }
@@ -228,6 +239,9 @@ impl Manager {
 
         // (B) FALLBACK — least-utilized surviving account, throttled, then re-pinned.
         let via_sticky;
+        // Only a request that costs nothing is served here by an account at its daily
+        // spending limit.
+        let over_spend_limit;
         let idx = {
             let mut accounts = self
                 .accounts
@@ -269,6 +283,9 @@ impl Manager {
             }
             valve.store(now_ms + REVALIDATION_MIN_SPACING_MS, Ordering::Relaxed);
 
+            over_spend_limit = accounts
+                .get(idx)
+                .is_some_and(|a| a.spend_held_until_ms(now_ms).is_some());
             let tick = self.select_seq.fetch_add(1, Ordering::Relaxed);
             let util = accounts
                 .get(idx)
@@ -299,7 +316,10 @@ impl Manager {
         // re-writes the OLD index with a fresh `now_ms`, so the session comes home on
         // its next request of another class. No size-cap eviction here because a
         // revalidation serve only ever touches an EXISTING session's pin.
-        if let Some(key) = affinity {
+        //
+        // An account at its spending limit is no new home: a pin there would let the
+        // session's next paid request through as a conversation already on the account.
+        if let Some(key) = affinity.filter(|_| keep_pin.is_some() || !over_spend_limit) {
             let pin_idx = keep_pin.unwrap_or(idx);
             let previous = {
                 let mut pins = self.affinity.lock().unwrap_or_else(PoisonError::into_inner);
