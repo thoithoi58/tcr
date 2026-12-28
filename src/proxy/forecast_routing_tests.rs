@@ -676,7 +676,8 @@ async fn reviewer_spent_revalidation_window_is_not_routable_now() {
             now,
             Some("claude-opus-5-5"),
             None,
-            Provider::Anthropic
+            Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0)
     );
@@ -686,7 +687,8 @@ async fn reviewer_spent_revalidation_window_is_not_routable_now() {
             now,
             Some("claude-opus-5-5"),
             None,
-            Provider::Anthropic
+            Provider::Anthropic,
+            "/v1/messages"
         ),
         None,
         "positive control: the spent window actually refuses this request"
@@ -728,7 +730,8 @@ async fn reviewer_spent_revalidation_window_is_not_routable_now() {
             frees,
             Some("claude-opus-5-5"),
             None,
-            Provider::Anthropic
+            Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "a routing read must not spend the opened valve"

@@ -185,6 +185,7 @@ fn revalidation_rekeys_an_oversize_kiro_pin() {
         Some(OPUS),
         Some(7),
         claude_ask(&manager, OPUS, OPUS_MAX + 1),
+        "/v1/messages",
     );
     assert_eq!(got, Some(0));
     assert_eq!(pin_of(&manager, 7), Some(0));

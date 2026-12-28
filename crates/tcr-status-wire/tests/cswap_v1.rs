@@ -213,6 +213,7 @@ fn base(name: &str) -> AccountStatusRow {
         seat_tier: None,
         plan_display_name: None,
         plan: None,
+        usage_promo: None,
         org_uuid: None,
         org_name: None,
         access: None,
@@ -265,7 +266,7 @@ fn fixture_rows() -> Vec<AccountStatusRow> {
         },
         // A gate this build does not know yet, over a good probe.
         AccountStatusRow {
-            gate: "refused".into(),
+            gate: "a-gate-added-later".into(),
             five_hour: Some(0.1),
             ..base("frank@example.com")
         },
@@ -355,6 +356,23 @@ fn usage_status_follows_gate_then_probe() {
             "unavailable"
         ]
     );
+}
+
+/// An account held for its daily spending limit, or after a 403, is held as on any hold: the
+/// probe's reading of its quota still stands.
+#[test]
+fn a_spend_limit_or_a_refusal_keeps_a_good_reading() {
+    for gate in ["spend-limit", "refused"] {
+        let row = AccountStatusRow {
+            gate: gate.into(),
+            ..base("alice@example.com")
+        };
+        assert_eq!(
+            from_rows(&[row]).accounts[0].usage_status,
+            UsageStatus::Ok,
+            "{gate}"
+        );
+    }
 }
 
 #[test]

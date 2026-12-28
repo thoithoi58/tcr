@@ -60,9 +60,14 @@ fn a_loaded_strict_codex_peer_exit_is_skipped_by_every_selection_path() {
         let got = match door {
             "pool" | "locked" => manager.select(&HashSet::new(), now, None, None, CODEX_PATH, None),
             "affinity" => manager.select(&HashSet::new(), now, None, Some(77), CODEX_PATH, None),
-            "revalidation" => {
-                manager.select_revalidation(&HashSet::new(), now, None, Some(77), Provider::Codex)
-            }
+            "revalidation" => manager.select_revalidation(
+                &HashSet::new(),
+                now,
+                None,
+                Some(77),
+                Provider::Codex,
+                crate::base::provider::CODEX_RESPONSES_PATH,
+            ),
             "bound" => manager.select_bound(
                 0,
                 &HashSet::new(),
@@ -695,7 +700,8 @@ fn codex_and_claude_revalidation_valves_are_independent() {
                     now,
                     None,
                     None,
-                    Provider::of_path(path)
+                    Provider::of_path(path),
+                    path
                 ),
                 Some(index),
                 "one provider must not spend the other's revalidation valve"
@@ -706,7 +712,8 @@ fn codex_and_claude_revalidation_valves_are_independent() {
                     now,
                     None,
                     None,
-                    Provider::of_path(path)
+                    Provider::of_path(path),
+                    path
                 ),
                 None,
                 "same-provider bursts remain bounded"
@@ -729,7 +736,14 @@ fn revalidation_never_serves_the_other_provider() {
         "precondition: the Anthropic pool reads exhausted to the normal pick"
     );
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, None, Provider::Anthropic),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            None,
+            Provider::Anthropic,
+            "/v1/messages"
+        ),
         Some(0),
         "revalidation serves the over-threshold Anthropic account, never the idle Codex one"
     );
@@ -758,7 +772,14 @@ fn revalidation_diverts_a_pin_on_the_other_providers_account_and_keeps_it() {
     // between the pin and the pin-honor serve.
     pin(&manager, 7, 0, odt_to_ms(now));
     assert_eq!(
-        manager.select_revalidation(&HashSet::new(), now, None, Some(7), Provider::Anthropic),
+        manager.select_revalidation(
+            &HashSet::new(),
+            now,
+            None,
+            Some(7),
+            Provider::Anthropic,
+            "/v1/messages"
+        ),
         Some(1),
         "the Anthropic request is revalidated onto the Anthropic account"
     );
@@ -808,7 +829,8 @@ fn a_codex_request_never_consults_the_fable_weekly_bucket() {
             now,
             Some("gpt-6-fable"),
             None,
-            Provider::Codex
+            Provider::Codex,
+            crate::base::provider::CODEX_RESPONSES_PATH
         ),
         Some(0),
         "select_revalidation must not gate a Codex request on the Fable bucket"

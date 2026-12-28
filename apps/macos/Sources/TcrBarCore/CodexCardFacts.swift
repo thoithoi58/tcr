@@ -281,6 +281,7 @@ public enum CodexCardFacts {
     /// ChatGPT workspace it signs in to, because two logins of one email can serve two
     /// workspaces. The name alone on a Claude row, and on a Codex row with no workspace.
     public static func nameHelp(_ account: Account) -> String {
+        if let promo = account.usagePromo { return "\(account.name) · \(promo.detail())" }
         // A ChatGPT workspace; a Kiro row's help is its name alone.
         guard account.provider == .codex, let org = account.orgUuid else { return account.name }
         let workspace = String(org.filter(\.isHexDigit).prefix(8))

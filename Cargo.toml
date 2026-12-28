@@ -272,7 +272,7 @@ hyper = { version = "1", features = ["server", "http1", "http2"] }
 # "server-auto" pulls in the auto h1/h2-negotiating connection builder
 # (hyper_util::server::conn::auto::Builder) used in src/proxy/mitm/mod.rs so base-URL/MITM
 # clients can negotiate h2 instead of being forced to h1.
-hyper-util = { version = "0.1", features = ["tokio", "server-auto"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "client-legacy"] }
 # `rustls-no-provider`, not `rustls`: the latter compiles aws-lc-rs, a C library, beside the ring
 # provider rustls and tokio-rustls already use here. Every client is built through
 # `tcr::base::http_client::builder`, which installs ring first (a build without it panics).
@@ -395,7 +395,7 @@ snow = { version = "0.10", default-features = false, features = ["use-curve25519
 #
 # Measured in-tree cost: FIVE new lock entries: flume, if-addrs, mdns-sd,
 # socket-pktinfo and spin. The design predicted four and did not name `spin`.
-mdns-sd = "0.22"
+mdns-sd = "0.23"
 # Walks the real interface list for the Peers tab's "is there a LAN to look
 # on" fact (src/peer/reach/network_fact.rs). A route lookup on a documentation
 # address stood in first, but that needs a default gateway: a Mac with an
@@ -404,7 +404,7 @@ mdns-sd = "0.22"
 # over mDNS on it, and the route trick read that Mac as having no network.
 # `if-addrs` is already resolved in `Cargo.lock` through `mdns-sd` above, so
 # this adds one dependency EDGE and no new package.
-if-addrs = "0.15"
+if-addrs = "0.16"
 # The peer-mesh wire types, shared by both ends of a peer stream: the same
 # split, and for the same reason, as `tcr-status-wire` above.
 tcr-peer-wire = { path = "crates/tcr-peer-wire" }

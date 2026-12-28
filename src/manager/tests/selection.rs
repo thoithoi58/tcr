@@ -197,7 +197,8 @@ fn revalidation_serves_least_utilized_when_all_over_threshold() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(1),
         "revalidation serves the least-utilized allowed account"
@@ -226,7 +227,8 @@ fn revalidation_honors_pin_through_threshold() {
             now,
             None,
             Some(key),
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(2),
         "pin-honor serves the session's warm pinned account, NOT the least-utilized other"
@@ -239,7 +241,8 @@ fn revalidation_honors_pin_through_threshold() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "pin-honor does not consume the fallback anti-storm window"
@@ -258,7 +261,8 @@ fn revalidation_honors_pin_through_threshold() {
             now,
             None,
             Some(key),
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "a rejected pin falls back to the least-utilized survivor"
@@ -304,7 +308,8 @@ fn revalidation_keeps_the_pin_when_it_is_merely_tried() {
             now,
             None,
             Some(key),
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "a tried pin cannot serve THIS request → the least-utilized survivor does"
@@ -343,7 +348,8 @@ fn revalidation_rekeys_when_the_pin_fails_a_hard_gate() {
             now,
             None,
             Some(key),
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "a rejected pin is skipped; the least-utilized survivor serves"
@@ -371,7 +377,8 @@ fn revalidation_rekeys_when_the_pin_fails_a_hard_gate() {
             now,
             None,
             Some(key),
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "a pin held past its cache lifetime is skipped; the survivor serves"
@@ -398,7 +405,8 @@ fn revalidation_skips_rejected_accounts() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(1),
         "the least-utilized account is rejected → skip it, serve the allowed one"
@@ -416,7 +424,8 @@ fn revalidation_skips_rejected_accounts() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         None,
         "all accounts rejected → no revalidation target, honest 429"
@@ -440,7 +449,8 @@ fn revalidation_skips_hard_held_account() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(1),
         "a live-held account is a HARD block — skipped even as least-utilized"
@@ -461,7 +471,8 @@ fn revalidation_throttle_spacing_respected() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "first call serves"
@@ -472,7 +483,8 @@ fn revalidation_throttle_spacing_respected() {
             now,
             None,
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         None,
         "a second call within the spacing window is throttled to None"
@@ -517,7 +529,8 @@ fn revalidation_fable_skips_fable_exhausted() {
             now,
             Some("claude-fable-5"),
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(1),
         "a Fable request skips the Fable-exhausted account even when least-utilized"
@@ -532,7 +545,8 @@ fn revalidation_fable_skips_fable_exhausted() {
             now,
             Some("claude-opus-4-6"),
             None,
-            crate::base::provider::Provider::Anthropic
+            crate::base::provider::Provider::Anthropic,
+            "/v1/messages"
         ),
         Some(0),
         "a non-Fable request still serves the Fable-exhausted account"

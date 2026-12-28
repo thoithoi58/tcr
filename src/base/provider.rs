@@ -100,6 +100,11 @@ pub const CODEX_ROUTING_HEADERS: [&str; 2] =
 pub const CODEX_SESSION_HEADER: &str = "session-id";
 /// The quota probe (`backend-client/src/client/rate_limit_resets.rs:127`). No inference, no cost.
 pub const CODEX_USAGE_PATH: &str = "/backend-api/wham/usage";
+/// Claude's usage read: what Claude Code's `/usage` asks (measured 2026-12-26 on 2.1.358, as
+/// `?cedar_ember=1`) and what the quota probe asks. No inference, no cost.
+pub const CLAUDE_USAGE_PATH: &str = "/api/oauth/usage";
+/// Claude's model call.
+pub const CLAUDE_MESSAGES_PATH: &str = "/v1/messages";
 
 /// Every Kiro call is `POST /`; the operation is named by this header (AWS JSON 1.0 protocol).
 pub const KIRO_TARGET_HEADER: &str = "x-amz-target";
@@ -188,7 +193,7 @@ impl Provider {
     /// the client's own key), `/backend-api/codex/responses/anything` is not for Codex.
     pub fn is_inference_path(self, path: &str) -> bool {
         match self {
-            Self::Anthropic => path == "/v1/messages" || path == "/v1/messages/count_tokens",
+            Self::Anthropic => path == CLAUDE_MESSAGES_PATH || path == "/v1/messages/count_tokens",
             Self::Codex => matches!(
                 path,
                 CODEX_RESPONSES_PATH
@@ -200,6 +205,32 @@ impl Provider {
             // Kiro's path is always `/`; callers with headers use `is_kiro_inference`.
             Self::Kiro => false,
         }
+    }
+
+    /// Where this provider's client reads how much of its limits is used. `None` for Kiro, whose
+    /// calls all go to `/` and are named by a header.
+    pub const fn usage_path(self) -> Option<&'static str> {
+        match self {
+            Self::Anthropic => Some(CLAUDE_USAGE_PATH),
+            Self::Codex => Some(CODEX_USAGE_PATH),
+            Self::Kiro => None,
+        }
+    }
+
+    /// Where this provider's client sends a model call.
+    pub const fn model_call_path(self) -> &'static str {
+        match self {
+            Self::Anthropic => CLAUDE_MESSAGES_PATH,
+            Self::Codex => CODEX_RESPONSES_PATH,
+            Self::Kiro => "/",
+        }
+    }
+
+    /// Does a request on `path` cost money on the account that serves it? Every inference call
+    /// does but the token count, which Anthropic answers for free, and Kiro's own calls, which are
+    /// billed in credits.
+    pub fn path_spends(self, path: &str) -> bool {
+        self.is_inference_path(path) && path != "/v1/messages/count_tokens"
     }
 
     pub const fn as_str(self) -> &'static str {

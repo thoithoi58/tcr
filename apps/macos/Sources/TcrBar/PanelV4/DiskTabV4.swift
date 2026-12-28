@@ -28,7 +28,9 @@ final class DiskController: ObservableObject {
     /// opening, so a change applies from the next one. `nil` in the harness.
     let settings: DiskSettings?
     /// The tab's scanner is open: the cleaning engine leaves the rows to it.
-    static private(set) var isOpen = false
+    /// (Whoever holds the scanner: a controller dropped with it open no
+    /// longer counts, since the reference is weak.)
+    static var isOpen: Bool { holder?.scanner != nil }
     /// The activity log is drawn over the tab.
     @Published var showingActivity = false
     /// The activity log, newest first, read when it is opened.
@@ -102,6 +104,9 @@ final class DiskController: ObservableObject {
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        // A controller dropped with its scanner open (its panel rebuilt)
+        // takes its stream and workers with it.
+        scanner?.close()
     }
 
     func setSelected(_ selected: Bool) {
@@ -126,7 +131,11 @@ final class DiskController: ObservableObject {
             readWeekFreed()
             if let settings { roots = DiskRoots(roots: settings.roots) }
             let rules = settings?.rules ?? DiskCleaningRules()
-            Self.isOpen = true
+            // One scanner, and so one event stream, in the process: a panel
+            // built again (a notification asking for a tab) makes a second
+            // controller, and the older one'"'"'s scanner closes here.
+            if let other = Self.holder, other !== self { other.closeScanner() }
+            Self.holder = self
             let scanner = DiskScanner(
                 roots: roots, cache: .standard(home: NSHomeDirectory()), floor: Int64(rules.rowFloorGB * 1e9),
                 maxAge: Double(rules.maxAgeDays) * 86_400
@@ -136,11 +145,19 @@ final class DiskController: ObservableObject {
             }
             self.scanner = scanner
             scanner.open()
-        } else if !wanted, let scanner {
-            scanner.close()
-            Self.isOpen = false
-            self.scanner = nil
+        } else if !wanted, scanner != nil {
+            closeScanner()
         }
+    }
+
+    /// The process's one controller with a scanner open.
+    private static weak var holder: DiskController?
+
+    private func closeScanner() {
+        guard let scanner else { return }
+        scanner.close()
+        if Self.holder === self { Self.holder = nil }
+        self.scanner = nil
     }
 
     private func apply(_ items: [DiskItem], _ progress: DiskScanProgress) {
@@ -273,8 +290,12 @@ final class DiskController: ObservableObject {
     /// row for a cargo target root.
     static func cleanFolders(_ item: DiskItem) -> [String] {
         if item.ref.kind == .targets { return [item.ref.path] }
-        return item.buildOutputs.filter { $0.fromPackageCache != true && $0.allocated > 0 }
-            .map { item.ref.path + "/" + $0.relativePath }
+        // An unsized dependency folder is still cleanable by hand: Clean's
+        // sheet measures what it frees when it is confirmed.
+        return item.buildOutputs.filter {
+            $0.fromPackageCache != true && ($0.allocated > 0 || $0.notSized == true)
+        }
+        .map { item.ref.path + "/" + $0.relativePath }
     }
 
     /// The folder whose processes keep a row's build output: the worktree or
@@ -298,11 +319,30 @@ final class DiskController: ObservableObject {
         // A leftover group from the cache has no member list yet.
         guard item.ref.membersLoaded else { return }
         if let kept = keptTombstone(item) {
-            sheet = .kept(item, kept, refusals: [])
+            // Off the main thread: what Delete would make unreachable.
+            busy = true
+            let actions = liveActions
+            Task {
+                let history = await Task.detached(priority: .userInitiated) {
+                    actions.keptHistoryOnly(kept.path)
+                }.value
+                busy = false
+                sheet = .kept(item, kept, refusals: [], historyOnly: history)
+            }
             return
         }
         busy = true
         let actions = liveActions
+        if let tool = DiskToolCache.of(item.ref, roots: roots) {
+            Task {
+                let refusals = await Task.detached(priority: .userInitiated) {
+                    actions.checkCleanCache(item.id, tool: tool)
+                }.value
+                sheet = .cacheClean(item, tool, refusals: refusals)
+                busy = false
+            }
+            return
+        }
         let worktree = Self.isWorktree(item, roots: roots)
         let folders = Self.cleanFolders(item)
         let holder = Self.cleanHolder(item)
@@ -382,9 +422,13 @@ final class DiskController: ObservableObject {
                         eligible, root: root, minimumAge: age, automatic: false, onLogged: done)
                     let stayed = results.values.filter { !$0.isEmpty }.count
                     return stayed == 0 ? nil : .leftovers(item, eligible: [], staying: stayed)
-                case .kept(let item, let kept, _):
+                case .kept(let item, let kept, _, _):
                     let refusals = actions.deleteKept(kept.path, roots: folders, onLogged: done)
                     return refusals.isEmpty ? nil : .kept(item, kept, refusals: refusals)
+                case .cacheClean(let item, let tool, let shown):
+                    guard shown.isEmpty else { return nil }
+                    let refusals = actions.cleanCache(item.id, tool: tool, onLogged: done)
+                    return refusals.isEmpty ? nil : .cacheClean(item, tool, refusals: refusals)
                 case .refused:
                     return nil
                 }
@@ -439,7 +483,10 @@ enum DiskSheet: Equatable {
     case clean(DiskItem, [(String, [DiskRefusal])], kept: DiskRemoveCheck?)
     case leftovers(DiskItem, eligible: [String], staying: Int)
     /// A tombstone kept aside: a confirm, or (with refusals) why it stays.
-    case kept(DiskItem, DiskKeptTombstone, refusals: [DiskRefusal])
+    /// `historyOnly`: commits only its reflog reaches (nil: unknown).
+    case kept(DiskItem, DiskKeptTombstone, refusals: [DiskRefusal], historyOnly: Int? = 0)
+    /// A cache its own tool cleans: a confirm, or (with refusals) why not now.
+    case cacheClean(DiskItem, DiskToolCache, refusals: [DiskRefusal])
 
     static func == (a: DiskSheet, b: DiskSheet) -> Bool {
         switch (a, b) {
@@ -449,8 +496,10 @@ enum DiskSheet: Equatable {
             return x == y && k == l && f.map(\.0) == g.map(\.0) && f.map(\.1) == g.map(\.1)
         case (.leftovers(let x, let e, let s), .leftovers(let y, let f, let t)):
             return x == y && e == f && s == t
-        case (.kept(let x, let k, let r), .kept(let y, let l, let s)):
-            return x == y && k == l && r == s
+        case (.kept(let x, let k, let r, let h), .kept(let y, let l, let s, let i)):
+            return x == y && k == l && r == s && h == i
+        case (.cacheClean(let x, let t, let r), .cacheClean(let y, let u, let s)):
+            return x == y && t == u && r == s
         default: return false
         }
     }
@@ -519,7 +568,7 @@ struct DiskTabV4: View {
 
     private var headline: some View {
         let total = filter.map { totals[$0] ?? 0 } ?? totals.values.reduce(0, +)
-        let counted = DiskTab.counted(controller.items).filter { filter == nil || $0.ref.kind == filter }
+        let lines = DiskTab.headlineLines(controller.items.filter { filter == nil || $0.ref.kind == filter })
         return HStack(alignment: .bottom, spacing: V4.diskHeadGap) {
             Text(DiskTab.sizeText(total))
                 .font(V4.font(V4.diskBigSize, .bold))
@@ -527,16 +576,12 @@ struct DiskTabV4: View {
                 .fixedSize()
                 .frame(minWidth: V4.diskBigMinWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: V4.diskHeadLineGap) {
-                Text(firstFillDone ? "on disk" : "so far")
+                Text(lines.label)
                     .font(V4.font(V4.diskLabSize))
                     .foregroundStyle(Tok.dim)
-                Text(
-                    firstFillDone
-                        ? "\(counted.count) rows"
-                        : "sizing \(sizedCount) of \(DiskTab.counted(controller.items).count)"
-                )
-                .font(V4.font(V4.diskLabSmallSize))
-                .foregroundStyle(Tok.mute)
+                Text(lines.detail)
+                    .font(V4.font(V4.diskLabSmallSize))
+                    .foregroundStyle(Tok.mute)
             }
             Spacer(minLength: 0)
             if let volume = controller.volume {
@@ -762,17 +807,15 @@ struct DiskTabV4: View {
         let source = item.sourceEstimate ?? 0
         let rest = max((item.size ?? 0) - buildBytes - source, 0)
         let scale = max(item.size ?? 1, 1)
-        var lines: [(key: String, detail: String, bytes: Int64?)] = builds.map {
-            ($0.relativePath + "/", $0.kind.rawValue, $0.allocated)
-        }
-        lines += item.buildOutputs.filter { $0.fromPackageCache == true }.map {
-            ($0.relativePath + "/", "from a package cache, not sized", nil)
+        var lines: [(key: String, detail: String, bytes: Int64?)] = item.buildOutputs.map { output in
+            let line = DiskTab.buildLine(output)
+            return (output.relativePath + "/", line.detail, line.bytes)
         }
         if item.sourceEstimate != nil {
             lines.append(("source", "tracked files, git index estimate", source))
         }
         if item.sourceEstimate != nil || !builds.isEmpty {
-            lines.append(("everything else", ".git, untracked files, block overhead", rest))
+            lines.append(("everything else", ".git and untracked", rest))
         }
         return VStack(alignment: .leading, spacing: V4.diskInsideGap) {
             ForEach(lines, id: \.key) { line in
@@ -868,7 +911,8 @@ struct DiskTabV4: View {
                 out.append(Chip(text: item.ref.memberCount > 0 ? "leftovers" : "cache", role: .neutral))
             }
         }
-        if item.method == .walkCapped { out.append(Chip(text: "at least", role: .warn)) }
+        if item.sourceEstimate != nil { out.append(Chip(text: "estimate", pending: true)) }
+        if DiskTab.sizeIsAtLeast(item) { out.append(Chip(text: "at least", role: .warn)) }
         out += forecast(item)
         return out
     }
@@ -956,23 +1000,21 @@ extension DiskTabV4 {
         return out
     }
 
-    /// The row's one action: Remove for a worktree that may go, Kept for one
-    /// that stays (it opens the reasons), Clean for build output or leftovers,
-    /// nothing for a cache or "other" (shown only, never deleted).
+    /// The row's one action (``DiskTab/rowAction(worktree:check:cleanable:leftovers:kept:)``):
+    /// Clean for a cache its own tool cleans (``DiskToolCache``), nothing for
+    /// any other cache or "other" (shown only, never deleted).
     @ViewBuilder
     fileprivate func actionCell(_ item: DiskItem) -> some View {
-        let worktree = DiskController.isWorktree(item, roots: controller.roots)
-        let check = controller.removeChecks[item.id]
-        let cleanable = !DiskController.cleanFolders(item).isEmpty && item.ref.kind != .caches
-        let leftovers = controller.leftoversRoot(item) != nil
-        if controller.keptTombstone(item) != nil {
-            actionButton("Clean", style: .clean, item)
-        } else if worktree, let check, check.removable {
-            actionButton("Remove", style: .remove, item)
-        } else if worktree, let check, !check.owners.isEmpty || !cleanable {
-            actionButton("Kept", style: .held, item)
-        } else if (worktree && check != nil) || (!worktree && cleanable) || leftovers {
-            actionButton("Clean", style: .clean, item)
+        let action = DiskTab.rowAction(
+            worktree: DiskController.isWorktree(item, roots: controller.roots),
+            check: controller.removeChecks[item.id],
+            cleanable: (!DiskController.cleanFolders(item).isEmpty && item.ref.kind != .caches)
+                || DiskToolCache.of(item.ref, roots: controller.roots) != nil,
+            leftovers: controller.leftoversRoot(item) != nil,
+            kept: controller.keptTombstone(item) != nil)
+        if let action {
+            actionButton(
+                action.title, style: action == .remove ? .remove : action == .kept ? .held : .clean, item)
         }
     }
 

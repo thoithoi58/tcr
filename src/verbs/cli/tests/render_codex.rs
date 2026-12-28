@@ -145,6 +145,7 @@ fn canonical_codex_usage(
             since: opened(row.seven_day_reset, WEEK_MS),
             totals,
         }),
+        spend_limit: None,
     }
 }
 
@@ -1191,7 +1192,7 @@ fn an_ultra_row_reads_plan_ultra_and_five_hour_none_through_the_wire() {
     let wire = serde_json::to_string(&payload).expect("serialize");
     let back: StatusPayload = serde_json::from_str(&wire).expect("deserialize");
     let (rebuilt, _) = back.into_snapshot();
-    let text = render_accounts(&rebuilt, StatusSource::Live);
+    let text = render_accounts_at(outside_any_offer(), &rebuilt, StatusSource::Live);
     let line_for = |name: &str| {
         text.lines()
             .find(|l| l.contains(name))
@@ -1295,7 +1296,11 @@ fn accounts_text_carries_the_codex_tokens() {
         )
     };
     assert_eq!(
-        render_accounts(&snapshot_of(vec![alice, bob]), StatusSource::Offline),
+        render_accounts_at(
+            outside_any_offer(),
+            &snapshot_of(vec![alice, bob]),
+            StatusSource::Offline
+        ),
         "account alice@example.com priority=0 plan=Max 20x 5h=n/a wk=n/a cache=n/a state=ok \
              status=active probe=never stream_errors=n/a\n\
              account bob@example.com/codex provider=codex priority=1 plan=ChatGPT Pro 5h=n/a \

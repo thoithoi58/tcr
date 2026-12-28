@@ -290,6 +290,14 @@ pub struct StatusPayload {
         skip_serializing_if = "Option::is_none"
     )]
     pub unkeyed_requests: Option<Vec<UnkeyedCount>>,
+    /// Why the serving process could not read `spendLimits`, and which limits are in force
+    /// meanwhile. Absent while the block reads, and from an older server.
+    #[serde(
+        rename = "spendLimitsError",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub spend_limits_error: Option<String>,
     /// How hot the serving Mac runs and how hard its fans work ([`crate::stores::heat`]).
     /// `None` where there is no AppleSMC to read (a VM, Linux), and from an OLD
     /// server that predates the key. `from_snapshot` leaves it `None` and the
@@ -735,6 +743,8 @@ pub struct ServingFacts<'a> {
         Vec<UnkeyedCount>,
         Vec<UnkeyedCount>,
     )>,
+    /// [`crate::manager::Manager::spend_limits_unread`].
+    pub spend_limits_error: Option<String>,
     /// The machine's heat; `None` where there is no AppleSMC.
     pub heat: Option<tcr_status_wire::HeatRow>,
     /// The fan controller's last published state; `None` where none runs.
@@ -943,6 +953,8 @@ impl StatusPayload {
             request_key_mode: None,
             unkeyed_connects: None,
             unkeyed_requests: None,
+            // What the serving process could not read of its own config.
+            spend_limits_error: None,
             // The machine's heat is read by the serving process, off its runtime.
             heat: None,
             // So is the fan controller, which only the serving process runs.
@@ -959,9 +971,11 @@ impl StatusPayload {
             codex_traffic,
             codex_upstream,
             request_key,
+            spend_limits_error,
             heat,
             fan_control,
         } = facts;
+        self.spend_limits_error = spend_limits_error;
         (self.peers, self.peers_error) = peers;
         // ALWAYS `Some`, MITM off included: on the wire, a missing key is what
         // marks a server older than this field (see `StatusPayload::mitm`).

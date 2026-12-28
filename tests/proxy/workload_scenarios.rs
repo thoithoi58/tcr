@@ -2190,7 +2190,8 @@ mod quota_replay {
                             now,
                             Some(MODELS[family]),
                             Some(request.session),
-                            Provider::of_path(request.path())
+                            Provider::of_path(request.path()),
+                            request.path()
                         ),
                         None
                     );
@@ -2226,6 +2227,7 @@ mod quota_replay {
                                 Some(MODELS[request.family]),
                                 Some(request.session),
                                 Provider::of_path(request.path()),
+                                request.path(),
                             );
                             if at >= TRAINING && pick.is_some() {
                                 score.revalidations += 1;

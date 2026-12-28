@@ -413,6 +413,7 @@ impl Ladder {
                     wants.model,
                     wants.session_key,
                     wants.provider,
+                    wants.path,
                 ),
             None => None,
         }

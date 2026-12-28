@@ -118,6 +118,13 @@ enum Command {
     /// usage ledger — cost, tokens, cache-hit ratio, by model/account/day, and
     /// the busiest sessions.
     Wrap(WrapArgs),
+    /// Print what the prompt cache cost over the last N days (default 7), read from the
+    /// usage ledger: where the money went, which conversations grew large, which rebuilt
+    /// their cache and why, and when starting fresh is cheaper.
+    ///
+    /// Totals match `tcr wrap`. Claude Haiku 5.5 reads low in both: a prompt over 100,000 tokens
+    /// costs five times more, and tcr prices it at the lower rate.
+    Cache(CacheArgs),
     /// Self-update: `git pull --ff-only` + `cargo build --release` in the checkout.
     Update(UpdateArgs),
     /// Render the TUI against fake accounts (for a sanitized README screenshot).
@@ -130,9 +137,9 @@ enum Command {
     /// owns the route, 3 when the route points here and no proxy answers.
     Doctor(DoctorArgs),
     /// Send the `claude` command through tcr: from your shell (`setup shell`),
-    /// or on every launch (`setup claude-settings`). Each refuses rather than
-    /// overwrite a `claude` alias, function or base URL already in place, and
-    /// each takes `--remove`.
+    /// or on every launch (`setup claude-settings`); or send the Claude Mac app
+    /// through it (`setup claude-desktop`). Each refuses rather than overwrite
+    /// what is already in place, and each takes `--remove`.
     Setup(SetupArgs),
     /// Fan control through the running server: with no action, print the mode
     /// asked for, what the controller is doing, and each fan. `auto`, `fixed`
@@ -209,6 +216,10 @@ enum SetupAction {
     /// running, claude then cannot reach Anthropic until tcr starts or this
     /// is removed.
     ClaudeSettings(SetupSettingsArgs),
+    /// Point the Claude Mac app at this proxy, in its third-party inference
+    /// mode: chats and projects are then kept on this Mac, apart from the ones
+    /// on claude.ai, which come back with `--remove`.
+    ClaudeDesktop(SetupDesktopArgs),
     /// Say which route is installed, and anything in the way of either.
     Status(SetupStatusArgs),
     /// Link `tcr-run` beside the `tcr` on PATH: `tcr run` under another name,
@@ -248,6 +259,15 @@ struct SetupSettingsArgs {
     /// Replace an `ANTHROPIC_BASE_URL` that points somewhere else.
     #[arg(long, conflicts_with = "remove")]
     force: bool,
+    #[command(flatten)]
+    config: ConfigFile,
+}
+
+#[derive(clap::Args)]
+struct SetupDesktopArgs {
+    /// Put the app back on claude.ai. Chats made through tcr stay on disk.
+    #[arg(long)]
+    remove: bool,
     #[command(flatten)]
     config: ConfigFile,
 }
@@ -369,7 +389,8 @@ enum ConfigAction {
     /// Keys and values: switchThreshold, controlReserve and
     /// fableWeeklyThreshold take a share (90% or 0.9; fableWeeklyThreshold
     /// also `default`); resetUrgencyTierHours and usageRetentionDays a whole
-    /// number; sessionAffinity, controlPooled and http1Only on or off;
+    /// number; sessionAffinity, controlPooled, codexPooledUsage,
+    /// claudePooledUsage and http1Only on or off;
     /// accountThrottle and fleetThrottle `off` or two numbers, the
     /// milliseconds between sends and the burst; pacing `off` or a count.
     Set(ConfigSetArgs),
@@ -673,6 +694,24 @@ struct WrapArgs {
 }
 
 #[derive(clap::Args)]
+struct CacheArgs {
+    /// Path to the config file, consulted only for pricing overrides, never
+    /// for accounts.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// How many days back to report, ending today (UTC).
+    #[arg(long, default_value_t = 7)]
+    days: u32,
+    /// Report one session only, with every conversation and every large write in it. The number
+    /// is the one this command and `tcr wrap` print.
+    #[arg(long, value_name = "ID")]
+    session: Option<u64>,
+    /// Emit the report as one JSON object instead of plain text.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args)]
 struct UpdateArgs {
     /// Rebuild even when `git pull` reports the checkout is already up to date.
     #[arg(long)]
@@ -950,6 +989,7 @@ async fn run_main() -> anyhow::Result<()> {
         }
         Some(Command::List(args)) => run_list(args).await,
         Some(Command::Wrap(args)) => run_wrap(args),
+        Some(Command::Cache(args)) => run_cache(args),
         Some(Command::Update(args)) => update::run_update(args.force),
         Some(Command::Demo) => demo::run_demo().await.map_err(anyhow::Error::from),
         Some(Command::Ui) => run_ui(),
@@ -1119,7 +1159,7 @@ async fn run_status(args: StatusArgs) -> anyhow::Result<()> {
 /// exit 0 and there is no way to say 2 or 3 through it. `std::process::exit`
 /// after the printing is done, the same shape `run_server`'s stand-down path
 /// uses.
-/// `tcr setup shell|claude-settings|status`. A refusal is an error, so the
+/// `tcr setup shell|claude-settings|claude-desktop|status`. A refusal is an error, so the
 /// exit code is non-zero and the conflict lines are on stderr.
 fn run_setup(args: SetupArgs) -> anyhow::Result<()> {
     use tcr::verbs::setup;
@@ -1167,6 +1207,7 @@ fn run_setup(args: SetupArgs) -> anyhow::Result<()> {
                 );
             }
         }
+        SetupAction::ClaudeDesktop(args) => run_setup_desktop(&args, &homes)?,
         SetupAction::TcrRun(args) => {
             let path = std::env::var_os("PATH").unwrap_or_default();
             let Some(dir) = setup::tcr_dir_on_path(&path) else {
@@ -1201,6 +1242,49 @@ fn run_setup(args: SetupArgs) -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// `tcr setup claude-desktop [--remove]`.
+fn run_setup_desktop(
+    args: &SetupDesktopArgs,
+    homes: &tcr::verbs::setup::Homes,
+) -> anyhow::Result<()> {
+    use tcr::verbs::setup::{Change, claude_desktop, configured_port};
+    if args.remove {
+        let change = claude_desktop::remove(homes)?;
+        if change.change == Change::Unchanged {
+            println!("nothing to remove: the Claude app does not use tcr");
+        } else {
+            println!(
+                "removed tcr from the Claude app; quit and reopen Claude to be back on claude.ai\n\
+                 the chats and projects made through tcr stay in {}",
+                claude_desktop::data_dir(homes).display()
+            );
+        }
+        return Ok(());
+    }
+    let config_path = args.config.path();
+    let port = configured_port(&config_path)?;
+    let key = cli::request_key(&config_path)?;
+    let change = claude_desktop::install(
+        homes,
+        port,
+        &key,
+        Path::new(claude_desktop::MANAGED_PREFERENCES),
+    )?;
+    let path = change.path.display();
+    match change.change {
+        Change::Unchanged => println!("nothing to change in {path}"),
+        _ => println!("set the Claude app to use tcr in {path}"),
+    }
+    println!(
+        "quit and reopen Claude: Chat, Projects and Code then go through tcr, and need tcr running\n\
+         chats and projects are kept on this Mac only; your claude.ai ones are untouched, and\n\
+         Settings > Import & export in the app copies them over (not project files or attachments):\n\
+         sign in there with your main claude.ai account, the one that holds the chats you want\n\
+         undo: tcr setup claude-desktop --remove"
+    );
     Ok(())
 }
 
@@ -1281,6 +1365,12 @@ async fn run_list(args: ListArgs) -> anyhow::Result<()> {
 fn run_wrap(args: WrapArgs) -> anyhow::Result<()> {
     let config_path = args.config.unwrap_or_else(config::default_path);
     cli::wrap(&config_path, args.days, args.json)
+}
+
+/// `tcr cache [--days N] [--session ID] [--json]`: what the prompt cache cost.
+fn run_cache(args: CacheArgs) -> anyhow::Result<()> {
+    let config_path = args.config.unwrap_or_else(config::default_path);
+    cli::cache(&config_path, args.days, args.session, args.json)
 }
 
 /// `tcr ui` — open TcrBar, the macOS menu-bar app.

@@ -127,6 +127,30 @@ pub struct UsageRow {
     /// server that predates the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seven_day_window: Option<UsageWindow>,
+    /// The account's daily spending limit, held against [`Self::today`]. Absent when the owner
+    /// set none, and on every row from a server that predates the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_limit: Option<SpendLimitRow>,
+}
+
+/// An account's daily spending limit (`spendLimits` in the tcr config). The spend it is held
+/// against is `today.costUsd`; requests with no price (`today.unpricedRequests`) are not in it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendLimitRow {
+    pub limit_usd: f64,
+    pub state: SpendLimitState,
+}
+
+/// Where today's spend stands against the limit. Ordered: a later state is a higher spend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpendLimitState {
+    Ok,
+    /// Past 80% of the limit.
+    Near,
+    /// At the limit or past it: the account takes no new conversation until local midnight.
+    Reached,
 }
 
 /// A gating window (`5h` or `7d`) currently holding an account out of rotation.
@@ -837,7 +861,8 @@ pub struct AccountStatusRow {
     pub quota_state: String,
     /// Kebab-case `GateReason` token: `"ok"`, `"hold"`, `"refused"`,
     /// `"five-hour"`, `"seven-day"`, `"fable-weekly"`, `"standard"`, `"login"`,
-    /// `"rejected"`, `"disabled"`, `"reserved"`, or `"parked"`. `"refused"` is the
+    /// `"rejected"`, `"disabled"`, `"reserved"`, `"parked"`, or `"spend-limit"` (the
+    /// account spent its daily limit, [`UsageRow::spend_limit`]). `"refused"` is the
     /// short hold an upstream 403 arms; it self-frees like `"hold"`.
     ///
     /// `"rejected"` is the provider's own refusal, which means a different signal per
@@ -1024,6 +1049,10 @@ pub struct AccountStatusRow {
     /// telling two rows with the SAME NAME apart.
     #[serde(default)]
     pub plan: Option<String>,
+    /// The limited-time usage offer running on this account's plan ([`usage_promo`]).
+    /// Absent when none is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_promo: Option<UsagePromo>,
     /// The org this account is scoped to. A FACT about the row, for a client to
     /// show — not an address: `name` is unique and is the whole address every
     /// `tcr` verb takes.
@@ -1102,6 +1131,44 @@ impl MemberProgram {
         let level = level.trim();
         (!level.is_empty()).then_some(level)
     }
+}
+
+/// A limited-time offer under which an account's usage counts for less toward its limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsagePromo {
+    /// How many times further usage goes: at 2, a request counts half toward the limits.
+    pub multiplier: u32,
+    /// When usage counts at its usual rate again, unix milliseconds.
+    pub ends_at_ms: i64,
+}
+
+/// 2026-12-21 11:00 PT, when Anthropic's Holiday 2026 offer started.
+pub const HOLIDAY_2026_STARTS_AT_MS: i64 = 1_797_879_600_000;
+/// 2027-01-03 16:00 PT, when it ends.
+pub const HOLIDAY_2026_ENDS_AT_MS: i64 = 1_799_020_800_000;
+
+/// The usage offer running at `now_ms` on a Claude plan, from Anthropic's published terms
+/// (<https://support.claude.com/en/articles/19096155-holiday-2026-usage-promotion>).
+///
+/// The dates are written here because no response carries them: measured 2026-12-27 on 18
+/// accounts, `/api/oauth/usage` has no field that names the offer. So this says what the terms
+/// say, not what Anthropic confirmed for one account, and it is display only. Routing reads the
+/// utilization Anthropic reports, which already counts the offer.
+///
+/// Two of the terms cannot be read off an account. Enterprise is left out, because only its
+/// seat-based plans have the offer and the profile does not say which kind an organization is.
+/// An account created after the offer started does not have it, and is still labelled.
+pub fn usage_promo(organization_type: Option<&str>, now_ms: i64) -> Option<UsagePromo> {
+    let covered = matches!(
+        organization_type,
+        Some("claude_pro" | "claude_max" | "claude_team")
+    );
+    let running = (HOLIDAY_2026_STARTS_AT_MS..HOLIDAY_2026_ENDS_AT_MS).contains(&now_ms);
+    (covered && running).then_some(UsagePromo {
+        multiplier: 2,
+        ends_at_ms: HOLIDAY_2026_ENDS_AT_MS,
+    })
 }
 
 /// The customer-facing plan label for one account: the provider's own plan name
@@ -1245,6 +1312,36 @@ impl AccountStatusRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Anthropic's published instants, start included and end excluded, on the three plans the
+    /// offer names; nothing on a plan it leaves out or tcr has not read.
+    #[test]
+    fn the_holiday_offer_runs_between_its_published_instants_on_covered_plans() {
+        let inside = HOLIDAY_2026_STARTS_AT_MS;
+        // Dec 21 11:00 PT to Jan 3 16:00 PT.
+        assert_eq!(
+            HOLIDAY_2026_ENDS_AT_MS - HOLIDAY_2026_STARTS_AT_MS,
+            (13 * 24 + 5) * 3_600_000
+        );
+        let offer = Some(UsagePromo {
+            multiplier: 2,
+            ends_at_ms: HOLIDAY_2026_ENDS_AT_MS,
+        });
+        for plan in ["claude_pro", "claude_max", "claude_team"] {
+            assert_eq!(usage_promo(Some(plan), inside), offer, "{plan}");
+            assert_eq!(usage_promo(Some(plan), inside - 1), None, "{plan}");
+            assert_eq!(usage_promo(Some(plan), HOLIDAY_2026_ENDS_AT_MS - 1), offer);
+            assert_eq!(usage_promo(Some(plan), HOLIDAY_2026_ENDS_AT_MS), None);
+        }
+        for plan in [
+            None,
+            Some("claude_enterprise"),
+            Some("claude_free"),
+            Some("pro"),
+        ] {
+            assert_eq!(usage_promo(plan, inside), None, "{plan:?}");
+        }
+    }
 
     #[test]
     fn codex_traffic_tolerates_an_unknown_refusal_kind() {

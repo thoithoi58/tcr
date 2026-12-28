@@ -419,6 +419,40 @@ async fn thread_continuation_is_refused_so_the_client_replays() {
     assert!(!message["id"].as_str().unwrap().starts_with("msg_"));
 }
 
+/// A Claude account at its daily spending limit hands new conversations to a Kiro row that can
+/// bridge them. While a held Kiro row can still come back, the answer is a 429 to wait on, not the
+/// limit's final 402.
+#[tokio::test]
+async fn a_kiro_row_serves_when_the_claude_account_is_at_its_spending_limit() {
+    let priced = stub::reply(
+        "200 OK",
+        "application/json",
+        r#"{"usage":{"input_tokens":1000000,"output_tokens":0}}"#,
+    );
+    let (anthropic, anthropic_hits) = spawn_counted_upstream(vec![Some(priced)]).await;
+    let stub = KiroStub::default();
+    let kiro = stub.serve();
+    let manager = bridge_fleet_with(&anthropic, &kiro, &[false, true], true, 200_000, |config| {
+        config.spend_limits = config::SpendLimits {
+            account_daily_usd: Some(config::DailyUsd::try_from(1.0).expect("a valid limit")),
+            ..config::SpendLimits::default()
+        }
+        .into();
+    });
+    // A model tcr has a price for: an unpriced turn never counts toward a limit.
+    let body = claude_body(false).replace("claude-opus-4-5-20251101", "claude-opus-4-8");
+    let turn = || post(Arc::clone(&manager), "/v1/messages", &body);
+
+    assert_eq!(turn().await.status(), StatusCode::OK);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1, "the control");
+    assert_eq!(turn().await.status(), StatusCode::OK);
+    assert_eq!(anthropic_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(stub.seen().len(), 1);
+
+    manager.mark_rate_limited(1, 3_600);
+    assert_eq!(turn().await.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
 fn safeguards_body() -> String {
     let mut body: Value = serde_json::from_str(&claude_body(false)).unwrap();
     body["safeguards"] = serde_json::json!({});

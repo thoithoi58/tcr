@@ -61,6 +61,7 @@ pub mod resets;
 pub mod schedule;
 mod select;
 mod snapshot;
+mod spend;
 mod state;
 
 // Split out of this file, one concern each, and grouped by concern into the directories
@@ -89,9 +90,10 @@ use serving::codex_traffic::{CodexRefusals, MinuteRing};
 pub use serving::exhaustion_hint::ExhaustionHint;
 pub use serving::in_flight::InFlightGuard;
 use serving::in_flight::WarmInFlightGuard;
-use serving::serving_client::{MAX_SERVES_PER_CONNECTION, RecycleReason};
+use serving::serving_client::MAX_SERVES_PER_CONNECTION;
 use sessions::capped_map::{CappedMap, CappedSet};
 pub(crate) use upstream_client::build_serving_client;
+use upstream_client::build_shared_serving_client;
 #[cfg(test)]
 pub(crate) use upstream_client::fail_next_client_build;
 // The one TYPE that module owns and `proxy.rs` names: one minted token as the response path
@@ -680,6 +682,10 @@ pub struct Manager {
     /// this lock across the accounts/affinity locks, so every read in one call
     /// sees one version of the file.
     groups: RwLock<Arc<GroupPolicy>>,
+    /// The daily spending limits ([`spend`]), hot-reloaded and read as [`Self::groups`] is.
+    spend_limits: RwLock<Arc<config::SpendLimits>>,
+    /// Why the config's `spendLimits` does not read, while it does not.
+    spend_limits_unread: RwLock<Option<String>>,
     /// What this process's MITM listener can intercept by its policy and leaf,
     /// recorded once by `server::serve` from its boot-time TLS load
     /// ([`Self::record_mitm_status`]). `OnceLock` because the listener's leaf
